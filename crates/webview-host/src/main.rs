@@ -159,6 +159,41 @@ enum Stage {
     Capturing { at: Instant },
 }
 
+impl Stage {
+    /// A top-level navigation to the shell resets a live shell back to
+    /// `Booting`. During the initial boot, `ShellNavigated` fires after
+    /// `HelperEvent::Ready` has already let Quill queue `Load`, so
+    /// commands waiting in `Booting` must be kept.
+    fn on_shell_navigated(&mut self) {
+        if !matches!(self, Self::Booting(_)) {
+            *self = Self::Booting(Vec::new());
+        }
+    }
+
+    fn on_shell_ready(&mut self) -> Vec<HostCommand> {
+        let Self::Booting(queued) = self else {
+            return Vec::new();
+        };
+        let queued = std::mem::take(queued);
+        *self = Self::Ready;
+        queued
+    }
+
+    fn on_command(&mut self, command: HostCommand) -> Option<HostCommand> {
+        match self {
+            Self::Booting(queued) if queued.len() < MAX_QUEUED_COMMANDS => {
+                queued.push(command);
+                None
+            }
+            Self::Booting(_) => {
+                debug(|| "shell not ready: command dropped".into());
+                None
+            }
+            Self::Ready | Self::Capturing { .. } => Some(command),
+        }
+    }
+}
+
 /// Commands kept for a shell that is not ready; the rest are dropped.
 const MAX_QUEUED_COMMANDS: usize = 256;
 
@@ -440,13 +475,11 @@ fn main() {
                 *control_flow = ControlFlow::Exit
             }
             Event::UserEvent(Message::ShellNavigated) => {
-                stage = Stage::Booting(Vec::new());
+                stage.on_shell_navigated();
             }
             Event::UserEvent(Message::ShellReady) => {
-                if let Stage::Booting(queued) = std::mem::replace(&mut stage, Stage::Ready) {
-                    for command in queued {
-                        let _ = webview.evaluate_script(&shell_command_script(&command));
-                    }
+                for command in stage.on_shell_ready() {
+                    let _ = webview.evaluate_script(&shell_command_script(&command));
                 }
             }
             Event::UserEvent(Message::Command(command)) => {
@@ -455,14 +488,8 @@ fn main() {
                 {
                     window.set_title(title);
                 }
-                match &mut stage {
-                    Stage::Booting(queued) if queued.len() < MAX_QUEUED_COMMANDS => {
-                        queued.push(command);
-                    }
-                    Stage::Booting(_) => debug(|| "shell not ready: command dropped".into()),
-                    Stage::Ready | Stage::Capturing { .. } => {
-                        let _ = webview.evaluate_script(&shell_command_script(&command));
-                    }
+                if let Some(command) = stage.on_command(command) {
+                    let _ = webview.evaluate_script(&shell_command_script(&command));
                 }
             }
             Event::LoopDestroyed => out.send(HelperEvent::Closed),
@@ -566,5 +593,34 @@ mod tests {
             .body(Vec::new())
             .unwrap();
         assert_eq!(serve_shell(request).status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn queued_commands_survive_initial_shell_navigation() {
+        let mut stage = Stage::Booting(Vec::new());
+        let load = HostCommand::SetTitle {
+            title: "Bot".into(),
+        };
+        assert!(stage.on_command(load.clone()).is_none());
+        // Initial navigation to the shell arrives after Quill has already queued commands.
+        stage.on_shell_navigated();
+        assert_eq!(stage.on_shell_ready(), vec![load]);
+        assert!(matches!(stage, Stage::Ready));
+    }
+
+    #[test]
+    fn shell_navigation_after_ready_reboots_the_queue() {
+        let mut stage = Stage::Ready;
+        let live = HostCommand::SetTitle {
+            title: "Live".into(),
+        };
+        assert_eq!(stage.on_command(live.clone()), Some(live));
+
+        stage.on_shell_navigated();
+        let after_reload = HostCommand::SetTitle {
+            title: "Reloaded".into(),
+        };
+        assert!(stage.on_command(after_reload.clone()).is_none());
+        assert_eq!(stage.on_shell_ready(), vec![after_reload]);
     }
 }
