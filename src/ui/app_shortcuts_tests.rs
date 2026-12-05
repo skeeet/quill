@@ -478,3 +478,120 @@ fn dense_review_keeps_the_draft_and_focus_from_pins_through_find(cx: &mut TestAp
         }
     }
 }
+
+#[gpui_kit::test]
+fn scaled_dense_workspace_exports_names_and_returns_focus(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    use quill::ids::ChatId;
+
+    let _prefs = own_appearance_prefs("quill-dense-a11y");
+    let chat = ChatId(11);
+    let full_name = "Open information for North Pier / Operations and Dispatch";
+    for layout in [LayoutStyle::Classic, LayoutStyle::Floating] {
+        for density in [Density::Standard, Density::Compact] {
+            let (app, mut vcx) = new_app_with_fixture(cx, layout, "ready-design-review");
+            app.update(&mut vcx, |app, cx| {
+                app.set_appearance(cx, |appearance| {
+                    appearance.interface_scale_pct = 200;
+                    appearance.density = density;
+                });
+            });
+            vcx.update(|window, _| window.set_a11y_forced(true));
+            // GPUI Kit's headless window takes logical space directly.
+            // At 200%, these widths are the 1520 and 880 point native widths.
+            vcx.simulate_resize(size(px(760.), px(720.)));
+            frames(&mut vcx);
+            if layout == LayoutStyle::Floating {
+                vcx.update(|window, cx| {
+                    let chats = window.find("sidebar-toggle");
+                    assert_eq!(chats.label(), Some("Chats"));
+                    assert_eq!(chats.expanded(), Some(false));
+                    window.click("sidebar-toggle", cx);
+                });
+                app.update(&mut vcx, |app, _| {
+                    app.frame
+                        .sidebar
+                        .advance(crate::ui::sidebar_reveal::SLIDE_DURATION);
+                });
+                frames(&mut vcx);
+                assert!(vcx.update(|window, _| window.find("sidebar-drawer-close").visible()));
+                vcx.simulate_keystrokes("escape");
+                app.update(&mut vcx, |app, _| {
+                    app.frame
+                        .sidebar
+                        .advance(crate::ui::sidebar_reveal::SLIDE_DURATION);
+                });
+                frames(&mut vcx);
+                assert_eq!(
+                    vcx.update(|window, _| window.find("sidebar-toggle").focused()),
+                    Some(true)
+                );
+            }
+
+            vcx.simulate_resize(size(px(440.), px(720.)));
+            frames(&mut vcx);
+            vcx.update(|window, cx| {
+                let context = (layout, density);
+                assert!(window.find("chat-back").visible(), "{context:?}");
+                let identity = window.find("conversation-identity");
+                assert_eq!(identity.label(), Some(full_name), "{context:?}");
+                let find = window.find("chat-find");
+                let more = window.find("chat-more-menu");
+                assert!(find.visible() && more.visible(), "{context:?}");
+                assert!(identity.bounds().right() <= find.bounds().left());
+                assert!(find.bounds().right() <= more.bounds().left());
+                assert!(more.bounds().right() <= window.viewport_size().width);
+                let composer = window.find("composer-input-row").bounds();
+                assert!(
+                    composer.size.width >= px(230.)
+                        && composer.right() <= window.viewport_size().width
+                );
+                assert!(window.a11y_tree_snapshot().is_some_and(|tree| {
+                    tree.nodes.iter().any(|node| {
+                        node.role == gpui_kit::Role::Button
+                            && node.label.as_deref() == Some(full_name)
+                            && !node.hidden
+                    })
+                }));
+                window.click("pinned-bar-list", cx);
+            });
+            frames(&mut vcx);
+            assert!(app.read_with(&vcx, |app, _| app.pinned_list_open_for(chat)));
+            vcx.update(|window, cx| {
+                assert_eq!(window.find("pinned-bar-list").expanded(), Some(true));
+                window.click("chat-find", cx);
+            });
+            frames(&mut vcx);
+            assert!(!app.read_with(&vcx, |app, _| app.pinned_list_open_for(chat)));
+            vcx.update(|window, _| {
+                assert_eq!(window.find("chat-find").expanded(), Some(true));
+                let close = window.find("chat-search-close");
+                assert!(close.visible() && close.bounds().right() <= window.viewport_size().width);
+            });
+            vcx.simulate_input("dispatch");
+            frames(&mut vcx);
+            assert_eq!(
+                app.read_with(&vcx, |app, cx| app.search_ui.chat_input.read(cx).value()),
+                "dispatch"
+            );
+            vcx.simulate_keystrokes("escape escape");
+            frames(&mut vcx);
+            vcx.update(|window, _| {
+                assert_eq!(window.find("chat-find").focused(), Some(true));
+                assert!(window.a11y_tree_snapshot().is_some_and(|tree| {
+                    tree.nodes.iter().any(|node| {
+                        Some(node.id) == tree.focus
+                            && node.label.as_deref() == Some("Find in chat")
+                            && node.expanded == Some(false)
+                    })
+                }));
+            });
+            assert_eq!(app.read_with(&vcx, |app, _| app.open_chat_id()), Some(chat));
+            assert_eq!(
+                app.read_with(&vcx, |app, cx| app.composer.read(cx).value()),
+                "Draft for the next dispatch shift"
+            );
+        }
+    }
+    crate::ui::interface_zoom::set_initial_zoom(1.);
+}

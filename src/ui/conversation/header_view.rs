@@ -39,6 +39,12 @@ impl QuillApp {
             status_indicator,
             info_target,
         } = identity;
+        let info_label = info_target.as_ref().map(|_| {
+            quill::lang::tr_with(
+                keys::Q_CHAT_OPEN_CONVERSATION_INFORMATION,
+                &[("chat", &title)],
+            )
+        });
         let title_row = div()
             .flex()
             .items_center()
@@ -89,9 +95,9 @@ impl QuillApp {
                         ))
                     }),
             )
-            .when_some(info_target, |this, target| {
+            .when_some(info_target.zip(info_label), |this, (target, label)| {
                 this.role(gpui_kit::Role::Button)
-                    .aria_label(tr(keys::Q_CHAT_OPEN_CONVERSATION_INFORMATION))
+                    .aria_label(label)
                     .tab_index(0)
                     .cursor_pointer()
                     .rounded_md()

@@ -414,7 +414,7 @@
 "qll_chat_older_match" = "Older match";
 "qll_chat_online" = ", {online_count} online";
 "qll_chat_only_restrict_they_stay_and" = "Only restrict: they stay and can read, nothing else";
-"qll_chat_open_conversation_information" = "Open conversation information";
+"qll_chat_open_conversation_information" = "Open information for {chat}";
 "qll_chat_open_link" = "Open Link";
 "qll_chat_opened_chat" = "Opened chat";
 "qll_chat_original" = "Original: {into}";

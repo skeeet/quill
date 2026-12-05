@@ -298,7 +298,7 @@
 "qll_chat_older_match" = "Более старое совпадение";
 "qll_chat_online" = ", {online_count} в сети";
 "qll_chat_only_restrict_they_stay_and" = "Только ограничить: останутся и смогут читать, больше ничего";
-"qll_chat_open_conversation_information" = "Открыть информацию о чате";
+"qll_chat_open_conversation_information" = "Открыть информацию о чате «{chat}»";
 "qll_chat_open_link" = "Открыть ссылку";
 "qll_chat_opened_chat" = "Чат открыт";
 "qll_chat_original" = "Оригинал: {into}";

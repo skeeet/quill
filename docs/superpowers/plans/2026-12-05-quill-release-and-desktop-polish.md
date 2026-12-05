@@ -1,10 +1,10 @@
 # Desktop polish
 
-Keep production launch on the real connection path, make navigation and reading surfaces easier to distinguish, and protect keyboard and accessibility behavior at larger scales. Use [the design system](../../design-system.md) and the [previous verification matrix](2026-12-04-quill-ux-verification.md).
+Make navigation and reading surfaces easier to distinguish, keep dense lists scannable, and protect keyboard and accessibility behavior at larger scales. Use [the design system](../../design-system.md) and the [previous verification matrix](2026-12-04-quill-ux-verification.md).
 
 ## Evidence and order
 
-The previous signed Debug build captured four synthetic dark workspaces at 1200 × 800 points before native capture stopped at the user's request. Classic shows its navigational border but the pin band has nearly the same tone as the header. Floating uses a very low-contrast outer edge on the docked list and a strong accent fill for the active chat. Compact preserves more rows but puts type, mute, and unread marks into the same narrow visual lane. Full Navigation and pinned/search flows will be checked through GPUI Kit headless windows from here.
+The previous signed Debug build captured four synthetic dark workspaces at 1200 × 800 points before native capture stopped at the user's request. Classic shows its navigational border but the pin band has nearly the same tone as the header. Floating uses a very low-contrast outer edge on the docked list and a strong accent fill for the active chat. Compact preserves more rows but puts type, mute, and unread marks into the same narrow visual lane. Navigation and pinned/search flows are checked through GPUI Kit headless windows from here.
 
 Startup investigation found the existing no-credentials development preview. The user chose to keep startup behavior and supply credentials later. No release startup changes are in scope.
 
@@ -26,8 +26,10 @@ Passed 30 focused headless tests. The 31K row has one count and no peer-type or 
 
 ### A1 · Accessibility at larger scale
 
-- [ ] Extend the dense headless case to 200% in both layouts and densities. Measure essential controls, header overflow, pin/list handoff, and composer bounds. Check keyboard routes after the shell collapses as space narrows.
-- [ ] Inspect the exported accessibility roles, names, expanded state, and focus on the real GPUI views through the headless test seam. Fix any gaps this reproduces and add a regression that covers the affected path.
-- [ ] Record the boundary of the evidence. VoiceOver speech, system Full Keyboard Access, and native material compositing require a later authorized macOS session. Keep further verification headless during this round.
+- [x] Extend the dense headless case to 200% in both layouts and densities. Measure essential controls, header overflow, pin/list handoff, and composer bounds. Check keyboard routes after the shell collapses as space narrows.
+- [x] Inspect the exported accessibility roles, names, expanded state, and focus on the real GPUI views through the headless test seam. Fix any gaps this reproduces and add a regression that covers the affected path.
+- [x] Record the boundary of the evidence. VoiceOver is deferred to a separate pass at the user's request. Native Full Keyboard Access and rendered wallpaper materials remain outside this headless pass.
+
+Passed 26 focused tests. The dense workspace exports the full conversation name at the narrow width, where the visible title can truncate. At 200%, in both layouts and densities, the test covers drawer and single-column routes, bounds of header and composer controls, pin-to-search handoff, and the focused node after Escape as exported by GPUI.
 
 Run focused tests after each implementation, then integrate each verified slice into local main. Run the complete headless suite, strict Clippy and project guards before packaging. Preserve the build logs and four approved baseline screenshots outside tracked source.
