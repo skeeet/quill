@@ -305,11 +305,27 @@ fn group_info_actions_fit_or_move_to_more(cx: &mut TestAppContext) {
             labelled(&mut vcx, "Manage group") != manage_in_row,
             "Manage is reachable once at {scale}%"
         );
+        if scale == 150 {
+            assert!(!video_in_row, "the long localized label belongs in More");
+        }
         if !video_in_row {
-            assert!(labelled(
-                &mut vcx,
-                tr(keys::PROFILE_ACTION_SHORT_VIDEO_CHAT)
-            ));
+            let label = tr(keys::PROFILE_ACTION_SHORT_VIDEO_CHAT);
+            assert!(labelled(&mut vcx, label));
+            let mut selected = false;
+            for _ in 0..12 {
+                vcx.simulate_keystrokes("down");
+                frames(&mut vcx);
+                selected = vcx.update(|window, _| {
+                    window
+                        .find_all_by_label(label)
+                        .iter()
+                        .any(|item| item.selected() == Some(true))
+                });
+                if selected {
+                    break;
+                }
+            }
+            assert!(selected, "keyboard reaches the moved action at {scale}%");
         }
         let outside = vcx
             .update(|window, _| gpui_kit::point(px(8.), window.viewport_size().height - px(14.)));
