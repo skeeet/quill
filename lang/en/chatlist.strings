@@ -61,7 +61,6 @@
 "lng_filters_link_delete_sure" = "Are you sure you want to delete this link?";
 "lng_filters_link_no_about" = "There are no chats in this folder that you can share with others.";
 "lng_filters_link_subtitle" = "Invite link";
-"lng_filters_name_unread" = "Unread";
 "lng_filters_new" = "New Folder";
 "lng_filters_subtitle" = "My folders";
 "lng_filters_no_chats" = "No chats";
@@ -145,6 +144,7 @@
 "qll_chatlist_fetching_the_communitys_chats" = "Fetching the community's chats.";
 "qll_chatlist_folder" = "Folder {folder_id}";
 "qll_chatlist_folder_2" = "Folder {id}";
+"qll_chatlist_folder_accessibility_name" = "Folder: {folder}";
 "qll_chatlist_folder_added" = "Folder added";
 "qll_chatlist_folder_added_2" = "folder {name} added";
 "qll_chatlist_folder_created" = "Folder created";
@@ -231,6 +231,9 @@
 "qll_chatlist_unpinning" = "Unpinning…";
 "qll_chatlist_unread_chats" = "{text} unread chats";
 "qll_chatlist_unread_chats_2" = "{count} unread chats";
+"qll_chatlist_unread_filter" = "Unread filter";
+"qll_chatlist_unread_in_all_chats" = "Unread in All chats";
+"qll_chatlist_unread_in_folder" = "Unread in {folder}";
 "qll_chatlist_waiting_for_the_qr_payload" = "Waiting for the QR code from Telegram…";
 "qll_chatlist_yesterday" = "Yesterday";
 "qll_chatlist_you_are_all_caught_up" = "You are all caught up.";

@@ -23,10 +23,12 @@
 
 **Depends on** — NAV-01 for final interaction checks. **Code** — [folder_tabs.rs](../../../src/ui/folder_tabs.rs) and the existing localization catalog.
 
-- [ ] Add `unread_filter_and_named_folder_remain_distinct` with a folder named `Unread`. Give the custom folder deliberately different membership from the built-in filter. Assert distinct view keys, selected states and accessible names in horizontal tabs and the rail, even if both temporarily contain the same chats. Include the filter while scoped to a named folder.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill unread_filter_and_named_folder_remain_distinct`. Confirm the failing assertion identifies label or scope.
-- [ ] Keep `FolderSlotKind` and its IDs. Give the built-in action the localized visible label `Unread filter` where it fits and an accessible name of `Unread in All chats` or `Unread in {folder}` on both presentations. In icon-only rails, use the same scoped tooltip and accessible name. Keep the custom title and expose it accessibly as `Folder: {name}`. Add spacing or a group boundary for built-in categories while preserving Premium folder ordering and drag behavior.
-- [ ] Re-run the focused test and `folder_tabs_drag_tests`. Verify words fit or have a tooltip at the rail width, with long names and translations. Check that two identically named destinations remain independently keyboard reachable.
+- [x] Add `unread_filter_and_named_folder_remain_distinct` with a folder named `Unread`. Give the custom folder deliberately different membership from the built-in filter. Assert distinct view keys, selected states and accessible names in horizontal tabs and the rail, even if both temporarily contain the same chats. Include the filter while scoped to a named folder.
+- [x] Run `cargo test --features demo-capture --locked --bin quill unread_filter_and_named_folder_remain_distinct`. Confirm the failing assertion identifies label or scope.
+- [x] Keep `FolderSlotKind` and its IDs. Give the built-in action the localized visible label `Unread filter` where it fits and an accessible name of `Unread in All chats` or `Unread in {folder}` on both presentations. In icon-only rails, use the same scoped tooltip and accessible name. Keep the custom title and expose it accessibly as `Folder: {name}`. Add spacing or a group boundary for built-in categories while preserving Premium folder ordering and drag behavior.
+- [x] Re-run the focused test and `folder_tabs_drag_tests`. Verify words fit or have a tooltip at the rail width, with long names and translations. Check that two identically named destinations remain independently keyboard reachable.
+
+**Result** — The baseline exposed the custom folder as plain Unread. The updated top strip, rail, and icon-only rail expose distinct names and selection. The filter names its scope, and the rail supplies tooltips for its constrained labels. Pointer and keyboard navigation passed with differing and overlapping memberships. English and Russian strings are in the catalogs. Native rendering of longer translations remains part of QA-03. All 13 folder-tab tests passed.
 
 ### NAV-03 · Rebuild chat-row hierarchy and metadata lanes · P1
 

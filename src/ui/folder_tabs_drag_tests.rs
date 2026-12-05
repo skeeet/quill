@@ -5,7 +5,7 @@ use crate::ui::shell::QuillShell;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, ElementId, Entity, TestAppContext, VisualTestContext, px, size};
-use quill::folder_icons::FolderTabsView;
+use quill::folder_icons::{FolderTabsMode, FolderTabsView};
 use quill::folder_order::FolderTab;
 use quill::telegram::envelope::ChatFolderInfo;
 
@@ -148,4 +148,129 @@ fn a_move_from_another_device_reorders_the_tabs(cx: &mut TestAppContext) {
             .map(|e| e.label().map(str::to_owned))
     });
     assert_eq!(last.flatten().as_deref(), Some("All"));
+}
+
+#[gpui_kit::test]
+fn unread_filter_and_named_folder_remain_distinct(cx: &mut TestAppContext) {
+    use crate::ui::app::ChatListFilter;
+    use quill::ids::ChatId;
+
+    let activate = |vcx: &mut VisualTestContext, movement| {
+        vcx.simulate_keystrokes(movement);
+        frames(vcx);
+        // GPUI activates a focused clickable control on key release.
+        vcx.simulate_keystrokes("enter");
+        if let Ok(keystroke) = gpui_kit::Keystroke::parse("enter") {
+            vcx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+        }
+        frames(vcx);
+    };
+
+    for (view, mode) in [
+        (FolderTabsView::Top, FolderTabsMode::Default),
+        (FolderTabsView::Left, FolderTabsMode::Default),
+        (FolderTabsView::Left, FolderTabsMode::IconsOnly),
+    ] {
+        let (app, mut vcx) = open(cx, false, view);
+        app.update(&mut vcx, |app, cx| {
+            app.appearance.folder_tabs_mode = mode;
+            if let Some(session) = app.demo_session.as_mut() {
+                session.chat_list.chat_folders = vec![folder(7, "Unread")];
+                if let Some(chat) = session.chats.get_mut(&11) {
+                    chat.unread_count = 1;
+                    chat.folder_positions.insert(7, 20);
+                }
+                if let Some(chat) = session.chats.get_mut(&12) {
+                    chat.folder_positions.insert(7, 10);
+                }
+                if let Some(chat) = session.chats.get_mut(&13) {
+                    chat.unread_count = 2;
+                }
+            }
+            app.notify_sidebar(cx);
+            cx.notify();
+        });
+        frames(&mut vcx);
+
+        let labels_and_selection = |vcx: &mut VisualTestContext, scope, selected| {
+            vcx.update(|window, _| {
+                let (folder, filter) = match view {
+                    FolderTabsView::Top => {
+                        let strip = window.within("folder-tabs");
+                        (strip.find(1usize), strip.find(2usize))
+                    }
+                    FolderTabsView::Left => (window.find(rail_item(1)), window.find(rail_item(2))),
+                };
+                assert_eq!(folder.label(), Some("Folder: Unread"), "{view:?}");
+                assert_eq!(filter.label(), Some(scope), "{view:?}");
+                assert_eq!(folder.selected(), Some(selected == 1), "{view:?}");
+                assert_eq!(filter.selected(), Some(selected == 2), "{view:?}");
+                assert!(folder.visible() && filter.visible(), "{view:?}");
+            });
+        };
+        labels_and_selection(&mut vcx, "Unread in All chats", 0);
+        for (slot, filter, folder, expected, scope) in [
+            (
+                2usize,
+                ChatListFilter::Unread,
+                None,
+                vec![ChatId(11), ChatId(13)],
+                "Unread in All chats",
+            ),
+            (
+                1,
+                ChatListFilter::All,
+                Some(7),
+                vec![ChatId(11), ChatId(12)],
+                "Unread in Unread",
+            ),
+            (
+                2,
+                ChatListFilter::Unread,
+                Some(7),
+                vec![ChatId(11)],
+                "Unread in Unread",
+            ),
+        ] {
+            if filter == ChatListFilter::Unread && folder.is_some() {
+                activate(
+                    &mut vcx,
+                    match view {
+                        FolderTabsView::Top => "right",
+                        FolderTabsView::Left => "tab",
+                    },
+                );
+            } else {
+                vcx.update(|window, cx| match view {
+                    FolderTabsView::Top => window.within("folder-tabs").click(slot, cx),
+                    FolderTabsView::Left => window.click(rail_item(slot), cx),
+                });
+            }
+            frames(&mut vcx);
+            app.read_with(&vcx, |app, _| {
+                assert_eq!(
+                    (app.chat_list.view.filter(), app.chat_list.view.folder()),
+                    (filter, folder),
+                    "{view:?} / {mode:?}"
+                );
+                let ids: Vec<_> = app
+                    .listed_main_chats()
+                    .into_iter()
+                    .map(|chat| chat.id)
+                    .collect();
+                assert_eq!(ids, expected, "{view:?}");
+            });
+            labels_and_selection(&mut vcx, scope, slot);
+        }
+
+        // The other direction reaches the named folder by keyboard too.
+        activate(
+            &mut vcx,
+            match view {
+                FolderTabsView::Top => "left",
+                FolderTabsView::Left => "shift-tab",
+            },
+        );
+        labels_and_selection(&mut vcx, "Unread in Unread", 1);
+    }
 }

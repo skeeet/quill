@@ -13,6 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::*;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -46,6 +47,23 @@ pub(super) struct FolderSlot {
     pub badge: Option<FolderBadge>,
 }
 
+impl FolderSlot {
+    fn accessibility_name(&self, folder: Option<&str>) -> SharedString {
+        match (self.kind, folder) {
+            (FolderSlotKind::Folder(_), _) => tr_with(
+                keys::Q_CHATLIST_FOLDER_ACCESSIBILITY_NAME,
+                &[("folder", &self.name)],
+            )
+            .into(),
+            (FolderSlotKind::Unread, Some(folder)) => {
+                tr_with(keys::Q_CHATLIST_UNREAD_IN_FOLDER, &[("folder", folder)]).into()
+            }
+            (FolderSlotKind::Unread, None) => tr(keys::Q_CHATLIST_UNREAD_IN_ALL_CHATS).into(),
+            _ => self.name.clone().into(),
+        }
+    }
+}
+
 /// The slots for a folder list `(id, name, icon name)` with All at
 /// `main_position` among the folders (clamped to the end).
 pub(super) fn build_slots(
@@ -72,8 +90,8 @@ pub(super) fn build_slots(
     );
     slots.push(FolderSlot {
         kind: FolderSlotKind::Unread,
-        name: tr(keys::FILTERS_NAME_UNREAD).into(),
-        glyph: folder_glyph(tr(keys::FILTERS_NAME_UNREAD)),
+        name: tr(keys::Q_CHATLIST_UNREAD_FILTER).into(),
+        glyph: IconName::MessageSquareDot,
         badge: None,
     });
     slots.push(FolderSlot {
@@ -154,7 +172,7 @@ fn folder_tab(
 ) -> Tab {
     let mut tab = Tab::new().label(slot.name.clone());
     tab = match (show_icon, show_text) {
-        (true, false) => tab.icon(slot.glyph).aria_label(slot.name.clone()),
+        (true, false) => tab.icon(slot.glyph),
         // The icon takes the label's colour: on the accent pill a muted
         // grey would not show.
         (true, true) => tab.prefix(Icon::new(slot.glyph).size(px(14.)).map(
@@ -288,6 +306,16 @@ impl QuillApp {
             }
         }
         slots
+    }
+
+    fn unread_scope(&self) -> Option<&str> {
+        let id = self.chat_list.view.folder()?;
+        self.session()?
+            .chat_list
+            .chat_folders
+            .iter()
+            .find(|folder| folder.id == id)
+            .map(|folder| folder.name.as_str())
     }
 
     /// Whether the folders sit in a column left of the chat list.
@@ -431,12 +459,20 @@ impl QuillApp {
         // the pill is glass.
         let accent_pill = super::chrome::list_parts::folder_tabs_pill(self.chrome_metrics())
             && !super::glass::look(cx).is_glass();
+        let scope = self.unread_scope();
+        let rtl = gpui_base::LayoutDirection::global(cx).is_rtl();
         let tabs: Vec<Tab> = slots
             .iter()
             .enumerate()
             .map(|(ix, slot)| {
                 let on_accent = accent_pill && ix == selected;
+                let name = slot.accessibility_name(scope);
                 folder_tab(slot, on_accent, show_icon, show_text, premium, &weak, cx)
+                    .aria_label(name.clone())
+                    .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                    .when(slot.kind == FolderSlotKind::Unread, |tab| {
+                        if rtl { tab.mr_1() } else { tab.ml_1() }
+                    })
             })
             .collect();
         let kinds: Vec<FolderSlotKind> = slots.iter().map(|s| s.kind).collect();
@@ -473,6 +509,7 @@ impl QuillApp {
         let width = self.folder_rail_width();
         let premium = self.session().is_some_and(|s| s.my_is_premium());
         let weak = cx.weak_entity();
+        let scope = self.unread_scope();
         let mut list = div()
             .id("folder-rail-scroll")
             .flex()
@@ -490,6 +527,7 @@ impl QuillApp {
             };
             let kind = slot.kind;
             let name = slot.name.clone();
+            let accessibility_name = slot.accessibility_name(scope);
             let menu_folder = match kind {
                 FolderSlotKind::All => Some(None),
                 FolderSlotKind::Folder(id) => Some(Some(id)),
@@ -510,7 +548,11 @@ impl QuillApp {
                 .pressable(cx.theme())
                 .role(Role::Tab)
                 .aria_selected(active)
-                .aria_label(name.clone())
+                .aria_label(accessibility_name.clone())
+                .tooltip(move |window, cx| {
+                    Tooltip::new(accessibility_name.clone()).build(window, cx)
+                })
+                .when(kind == FolderSlotKind::Unread, |item| item.mt_1())
                 .tab_index(0)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_folder_slot(kind, cx)))
                 .when_some(menu_folder, |this, folder| {
