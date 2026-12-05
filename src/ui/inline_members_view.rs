@@ -78,16 +78,21 @@ impl QuillApp {
         let can_add = session.chat_can_add_members(chat_id);
         let roots = self.media_display_roots();
 
+        let heading = if admins_only {
+            tr(keys::Q_MEDIA_ADMINISTRATORS).to_string()
+        } else {
+            members_title(group_total, shape.is_channel)
+        };
         let mut header = div().flex().items_center().justify_between().px_2().child(
             div()
+                .id("inline-members-heading")
+                .test_support()
+                .role(gpui_kit::Role::Heading)
+                .aria_label(heading.clone())
                 .text_xs()
                 .font_semibold()
                 .text_color(cx.theme().muted_foreground)
-                .child(if admins_only {
-                    tr(keys::Q_MEDIA_ADMINISTRATORS).to_string()
-                } else {
-                    members_title(group_total, shape.is_channel)
-                }),
+                .child(heading),
         );
         let mut buttons = div().flex().items_center().gap_1();
         if search_available(group_total) && !admins_only {
@@ -289,6 +294,7 @@ impl QuillApp {
             (row.status.display(), row.status.is_online())
         };
         let badge = member_badge(row.member.status(), &row.member.tag);
+        let role = badge.as_ref().map(|badge| badge.text.clone());
         let id = row.user_id.unwrap_or_default();
         let mut line = div()
             .id(format!("inline-member-{id}"))
@@ -332,6 +338,9 @@ impl QuillApp {
                 this.child(
                     div()
                         .flex_none()
+                        .max_w(relative(0.32))
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .when(badge.pill, |pill| {
                             pill.px_2().py_0p5().rounded_full().bg(color.opacity(0.14))
@@ -349,6 +358,7 @@ impl QuillApp {
                 .cursor_pointer()
                 .role(gpui_kit::Role::Button)
                 .aria_label(row.name.clone())
+                .when_some(role, |this, role| this.aria_description(role))
                 .tab_index(0)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_info_panel_target(InfoPanelTarget::User(user_id), window, cx);

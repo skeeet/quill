@@ -5,12 +5,13 @@
 //! the session into its facts and wires each button to Quill's flow.
 #![deny(clippy::indexing_slicing)]
 
-use super::more_menu::fill_profile_menu;
+use super::fitted_actions::{ProfileActionControl, ProfileActionStrip};
 use crate::ui::app::QuillApp;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::*;
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::ids::ChatId;
 use quill::lang::{keys, tr, tr_with};
@@ -19,7 +20,7 @@ use quill::telegram::envelope::{
     ChatKind, MUTE_FOR_1_HOUR, MUTE_FOR_2_DAYS, MUTE_FOR_8_HOURS, MUTE_FOREVER,
 };
 
-const TILE_HEIGHT: f32 = 58.;
+pub(super) const TILE_HEIGHT: f32 = 58.;
 
 /// Whose profile the row belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,230 +184,225 @@ impl QuillApp {
                 cx,
                 |this, window, cx| this.open_edit_profile_dialog(window, cx),
             );
-            return Some(tile_row(1).child(edit).into_any_element());
+            return Some(edit);
         }
         let target = self.profile_target(peer)?;
         let menu = self.profile_menu_model(target);
-        let tiles = profile_tiles(&self.profile_tile_facts(target, !menu.entries.is_empty()));
-        if tiles.is_empty() {
+        let actions: Vec<_> =
+            profile_tiles(&self.profile_tile_facts(target, !menu.entries.is_empty()))
+                .into_iter()
+                .filter(|kind| *kind != ProfileTile::More)
+                .map(|kind| self.profile_tile(kind, target, cx))
+                .collect();
+        if actions.is_empty() && menu.entries.is_empty() {
             return None;
         }
-        let mut row = tile_row(tiles.len());
-        for kind in tiles {
-            row = row.child(self.profile_tile(kind, target, &menu, cx));
-        }
-        Some(row.into_any_element())
+        Some(
+            ProfileActionStrip {
+                actions,
+                menu,
+                owner: cx.entity().downgrade(),
+                scope: self.scoped_app(cx),
+            }
+            .into_any_element(),
+        )
     }
 
     fn profile_tile(
         &self,
         kind: ProfileTile,
         target: ProfileTarget,
-        menu: &super::more_menu::ProfileMenuModel,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let chat = target.chat;
-        let user = target.user;
-        match kind {
-            ProfileTile::Message => click_tile(
+    ) -> ProfileActionControl {
+        use ProfileTile::*;
+        let summary = target.chat.and_then(|id| self.session()?.chats.get(&id.0));
+        let muted =
+            summary.is_some_and(|chat| self.session().is_some_and(|s| s.effective_muted(chat)));
+        let (id, icon, label) = match kind {
+            Message => (
                 "info-panel-message",
                 IconName::MessageSquare,
                 tr(keys::PROFILE_ACTION_SHORT_MESSAGE),
-                cx,
-                move |this, window, cx| {
-                    if let Some(user_id) = user {
-                        this.dismiss_profile_modal();
-                        this.open_user_chat(user_id, window, cx);
-                    }
-                },
             ),
-            ProfileTile::Join => click_tile(
+            Join => (
                 "info-panel-join",
                 IconName::UserPlus,
                 tr(keys::PROFILE_ACTION_SHORT_JOIN),
-                cx,
-                move |this, _, cx| {
-                    if let Some(chat_id) = chat {
-                        this.join_channel(chat_id, cx);
-                    }
-                },
             ),
-            ProfileTile::Mute => self.profile_mute_tile(chat, cx),
-            ProfileTile::AddStory => {
-                let Some(chat_id) = chat else {
-                    return div().into_any_element();
-                };
-                // tdesktop `setupStoryDrop`: a photo or video dropped on
-                // it opens the new story with it.
-                div()
-                    .id("info-panel-add-story-drop")
-                    .w_full()
-                    .rounded_lg()
-                    .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(0.7))
-                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                        this.dismiss_profile_modal();
-                        let paths = paths.paths().to_vec();
-                        this.start_new_story(chat_id, Some(paths), window, cx);
-                    }))
-                    .child(click_tile(
-                        "info-panel-add-story",
-                        IconName::CirclePlus,
-                        tr(keys::STORY_ADD_BUTTON),
-                        cx,
-                        move |this, window, cx| {
-                            this.dismiss_profile_modal();
-                            this.start_new_story(chat_id, None, window, cx);
-                        },
-                    ))
-                    .into_any_element()
-            }
-            ProfileTile::Call => self.profile_call_tile(user, cx),
-            ProfileTile::Discuss => click_tile(
+            Mute if muted => (
+                "info-panel-mute",
+                IconName::BellOff,
+                tr(keys::PROFILE_ACTION_SHORT_UNMUTE),
+            ),
+            Mute => (
+                "info-panel-mute",
+                IconName::Bell,
+                tr(keys::PROFILE_ACTION_SHORT_MUTE),
+            ),
+            AddStory => (
+                "info-panel-add-story",
+                IconName::CirclePlus,
+                tr(keys::STORY_ADD_BUTTON),
+            ),
+            Call => (
+                "info-panel-call",
+                IconName::Phone,
+                tr(keys::PROFILE_ACTION_SHORT_CALL),
+            ),
+            Discuss => (
                 "info-panel-discuss",
                 IconName::MessagesSquare,
                 tr(keys::PROFILE_ACTION_SHORT_DISCUSS),
-                cx,
-                move |this, window, cx| this.open_profile_discussion(chat, window, cx),
             ),
-            ProfileTile::Manage => click_tile(
+            Manage => (
                 "info-panel-manage",
                 IconName::Settings,
                 tr(keys::PROFILE_ACTION_SHORT_MANAGE),
-                cx,
-                move |this, window, cx| this.open_profile_manage(target, window, cx),
             ),
-            ProfileTile::VideoChat | ProfileTile::LiveStream => click_tile(
+            VideoChat => (
                 "info-panel-video-chat",
                 IconName::Video,
-                if kind == ProfileTile::LiveStream {
-                    tr(keys::PROFILE_ACTION_SHORT_LIVE_STREAM)
-                } else {
-                    tr(keys::PROFILE_ACTION_SHORT_VIDEO_CHAT)
-                },
-                cx,
-                move |this, window, cx| {
-                    if let Some(chat_id) = chat {
-                        this.start_or_join_video_chat(chat_id, window, cx);
-                    }
-                },
+                tr(keys::PROFILE_ACTION_SHORT_VIDEO_CHAT),
             ),
-            ProfileTile::Gift => click_tile(
+            LiveStream => (
+                "info-panel-video-chat",
+                IconName::Video,
+                tr(keys::PROFILE_ACTION_SHORT_LIVE_STREAM),
+            ),
+            Gift => (
                 "info-panel-gift",
                 IconName::Gift,
                 tr(keys::PROFILE_ACTION_SHORT_GIFT),
-                cx,
-                move |this, window, cx| {
-                    if let Some(chat_id) = chat {
-                        this.open_send_gift_for(chat_id, window, cx);
-                    }
-                },
             ),
-            ProfileTile::Report => click_tile(
+            Report => (
                 "info-panel-report",
                 IconName::Flag,
                 tr(keys::PROFILE_ACTION_SHORT_REPORT),
-                cx,
-                move |this, _, cx| {
-                    if let Some(chat_id) = chat {
-                        this.open_message_report(chat_id, Vec::new(), cx);
-                    }
-                },
             ),
-            ProfileTile::Leave => click_tile(
+            Leave => (
                 "info-panel-leave",
                 IconName::LogOut,
                 tr(keys::PROFILE_ACTION_SHORT_LEAVE),
-                cx,
-                move |this, window, cx| {
-                    if let Some(chat_id) = chat {
-                        this.leave_from_profile(chat_id, window, cx);
-                    }
-                },
             ),
-            ProfileTile::More => self.profile_more_tile(menu, cx),
-        }
-    }
-
-    fn profile_call_tile(&self, user: Option<i64>, cx: &mut Context<Self>) -> AnyElement {
-        let reason = user.and_then(|id| self.profile_call_blocked_reason(id));
-        let call = tile(
-            "info-panel-call",
-            IconName::Phone,
-            tr(keys::PROFILE_ACTION_SHORT_CALL),
-            cx,
-        );
-        match reason {
-            Some(reason) => call.disabled(true).tooltip(reason).into_any_element(),
-            None => call
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(user_id) = user {
-                        this.start_call_for_user(user_id, false, cx);
-                    }
+            More => (
+                "info-panel-more",
+                IconName::Ellipsis,
+                tr(keys::PROFILE_ACTION_SHORT_MORE),
+            ),
+        };
+        let disabled = if kind == Call {
+            target
+                .user
+                .and_then(|user| self.profile_call_blocked_reason(user))
+        } else {
+            None
+        };
+        let button = tile(id, icon, label, cx)
+            .when_some(disabled, |this, reason| this.disabled(true).tooltip(reason))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.run_profile_tile(kind, target, window, cx);
+            }));
+        let view = match (kind, target.chat) {
+            (AddStory, Some(chat)) => div()
+                .id("info-panel-add-story-drop")
+                .w_full()
+                .rounded_lg()
+                .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(0.7))
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                    this.dismiss_profile_modal();
+                    this.start_new_story(chat, Some(paths.paths().to_vec()), window, cx);
                 }))
+                .child(button)
                 .into_any_element(),
+            (Mute, Some(chat)) => {
+                let sound_off = summary.is_some_and(|summary| {
+                    let settings = &summary.notification_settings;
+                    !settings.use_default_sound && settings.sound_id == 0
+                });
+                let owner = cx.entity().downgrade();
+                button
+                    .context_menu(move |menu, _, _| mute_menu(menu, &owner, chat, muted, sound_off))
+                    .into_any_element()
+            }
+            _ => button.into_any_element(),
+        };
+        ProfileActionControl {
+            kind,
+            label,
+            icon,
+            disabled: disabled.is_some(),
+            view,
         }
     }
 
-    fn profile_more_tile(
-        &self,
-        menu: &super::more_menu::ProfileMenuModel,
+    pub(super) fn run_profile_tile(
+        &mut self,
+        kind: ProfileTile,
+        target: ProfileTarget,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let owner = cx.entity().downgrade();
-        let menu = menu.clone();
-        tile(
-            "info-panel-more",
-            IconName::Ellipsis,
-            tr(keys::PROFILE_ACTION_SHORT_MORE),
-            cx,
-        )
-        .on_click(|event, window, cx| {
-            if matches!(event, ClickEvent::Keyboard(_)) {
-                window.dispatch_action(
-                    Box::new(gpui_kit::base::actions::Confirm { secondary: false }),
-                    cx,
-                );
+    ) {
+        use ProfileTile::*;
+        match kind {
+            Message => {
+                if let Some(user) = target.user {
+                    self.dismiss_profile_modal();
+                    self.open_user_chat(user, window, cx);
+                }
             }
-        })
-        .dropdown_menu(move |popup, window, cx| fill_profile_menu(popup, &menu, &owner, window, cx))
-        .into_any_element()
-    }
-
-    /// Mute: a click mutes forever or unmutes (`ToggleMuteForever`), the
-    /// right-click menu is tdesktop's `FillMuteMenu`.
-    fn profile_mute_tile(&self, chat: Option<ChatId>, cx: &mut Context<Self>) -> AnyElement {
-        let session = self.session();
-        let summary = chat.and_then(|id| session.and_then(|s| s.chats.get(&id.0)));
-        let muted = summary.is_some_and(|c| session.is_some_and(|s| s.effective_muted(c)));
-        let sound_off = summary.is_some_and(|c| {
-            let settings = &c.notification_settings;
-            !settings.use_default_sound && settings.sound_id == 0
-        });
-        let owner = cx.entity().downgrade();
-        tile(
-            "info-panel-mute",
-            if muted {
-                IconName::BellOff
-            } else {
-                IconName::Bell
-            },
-            if muted {
-                tr(keys::PROFILE_ACTION_SHORT_UNMUTE)
-            } else {
-                tr(keys::PROFILE_ACTION_SHORT_MUTE)
-            },
-            cx,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(chat_id) = chat {
-                this.apply_chat_mute(chat_id, if muted { 0 } else { MUTE_FOREVER }, cx);
+            Join => {
+                if let Some(chat) = target.chat {
+                    self.join_channel(chat, cx);
+                }
             }
-        }))
-        .context_menu(move |menu, _, _| match chat {
-            Some(chat_id) => mute_menu(menu, &owner, chat_id, muted, sound_off),
-            None => menu,
-        })
-        .into_any_element()
+            Mute => {
+                if let Some(chat) = target.chat {
+                    let muted = self.session().is_some_and(|session| {
+                        session
+                            .chats
+                            .get(&chat.0)
+                            .is_some_and(|summary| session.effective_muted(summary))
+                    });
+                    self.apply_chat_mute(chat, if muted { 0 } else { MUTE_FOREVER }, cx);
+                }
+            }
+            AddStory => {
+                if let Some(chat) = target.chat {
+                    self.dismiss_profile_modal();
+                    self.start_new_story(chat, None, window, cx);
+                }
+            }
+            Call => {
+                if let Some(user) = target.user
+                    && self.profile_call_blocked_reason(user).is_none()
+                {
+                    self.start_call_for_user(user, false, cx);
+                }
+            }
+            Discuss => self.open_profile_discussion(target.chat, window, cx),
+            Manage => self.open_profile_manage(target, window, cx),
+            VideoChat | LiveStream => {
+                if let Some(chat) = target.chat {
+                    self.start_or_join_video_chat(chat, window, cx);
+                }
+            }
+            Gift => {
+                if let Some(chat) = target.chat {
+                    self.open_send_gift_for(chat, window, cx);
+                }
+            }
+            Report => {
+                if let Some(chat) = target.chat {
+                    self.open_message_report(chat, Vec::new(), cx);
+                }
+            }
+            Leave => {
+                if let Some(chat) = target.chat {
+                    self.leave_from_profile(chat, window, cx);
+                }
+            }
+            More => {}
+        }
     }
 
     /// Discuss and View discussion: the channel's linked group.
@@ -450,14 +446,6 @@ impl QuillApp {
     }
 }
 
-fn tile_row(count: usize) -> Div {
-    div()
-        .grid()
-        .grid_cols(u16::try_from(count).unwrap_or(1))
-        .gap_1p5()
-        .w_full()
-}
-
 /// A tile whose click runs `run` on the app.
 fn click_tile(
     id: &'static str,
@@ -472,7 +460,7 @@ fn click_tile(
 }
 
 /// One labeled button of the row.
-fn tile(id: &'static str, icon: IconName, label: &'static str, cx: &App) -> Button {
+pub(super) fn tile(id: &'static str, icon: IconName, label: &'static str, cx: &App) -> Button {
     Button::new(id)
         .secondary()
         .rounded(ButtonRounded::Large)
@@ -487,7 +475,13 @@ fn tile(id: &'static str, icon: IconName, label: &'static str, cx: &App) -> Butt
                 .items_center()
                 .gap_1()
                 .child(Icon::new(icon).size(px(18.)).text_color(cx.theme().primary))
-                .child(div().text_xs().child(label)),
+                .child(
+                    div()
+                        .id("profile-action-label")
+                        .test_support()
+                        .text_xs()
+                        .child(label),
+                ),
         )
 }
 

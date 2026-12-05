@@ -257,11 +257,13 @@ impl QuillApp {
     /// Close the conversation inspector and return to its disclosure.
     pub(super) fn dismiss_header_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_info_panel(cx);
-        let has_disclosure = self.session().is_some_and(|session| {
-            session.open_chat_id().is_some_and(|chat| {
-                session.thread_for_chat(chat).is_none() && session.chat_info_target(chat).is_some()
-            })
-        });
+        let has_disclosure = !self.windows.in_window()
+            && self.session().is_some_and(|session| {
+                session.open_chat_id().is_some_and(|chat| {
+                    session.thread_for_chat(chat).is_none()
+                        && session.chat_info_target(chat).is_some()
+                })
+            });
         if has_disclosure {
             window.focus(&self.history.chat_info_trigger, cx);
         } else {
@@ -349,6 +351,7 @@ impl QuillApp {
                 .into_any_element(),
             );
         }
+        let has_media = !rows.is_empty();
         if groups_in_common > 0 {
             rows.push(
                 action_row(
@@ -370,6 +373,21 @@ impl QuillApp {
                 .pt_2()
                 .border_t_1()
                 .border_color(cx.theme().border)
+                .when(has_media, |section| {
+                    let heading = tr(keys::Q_CHAT_SHARED_MEDIA);
+                    section.child(
+                        div()
+                            .id("info-media-heading")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(heading)
+                            .px_2()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(heading),
+                    )
+                })
                 .children(rows)
                 .into_any_element()
         })
@@ -460,8 +478,8 @@ impl QuillApp {
                                 .icon(IconName::X)
                                 .ghost()
                                 .tooltip(tr(keys::Q_PEOPLE_CLOSE_PANEL))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.close_info_panel(cx);
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dismiss_header_info(window, cx);
                                 })),
                         ),
                 )

@@ -229,3 +229,98 @@ fn auto_delete_opens_for_the_profiles_chat_without_opening_it(cx: &mut TestAppCo
         assert_eq!(app.session().and_then(|s| s.open_chat_id()), shown_chat);
     });
 }
+
+#[gpui_kit::test]
+fn group_info_actions_fit_or_move_to_more(cx: &mut TestAppContext) {
+    use quill::diagnostics::{DiagnosticSink, MemorySink};
+    use quill::lang::{self, PackValue, Snapshot, keys, tr};
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-profile-action-fit");
+    let (app, mut vcx) = open_demo(cx, "ready-profile-group");
+    let set_role = |vcx: &mut VisualTestContext, role: &'static str| {
+        app.update(vcx, |app, cx| {
+            if let Some(session) = app.demo_session.as_mut() {
+                let json = serde_json::json!({
+                    "@type": "updateSupergroup",
+                    "supergroup": {
+                        "id": PROFILE_GROUP, "is_channel": false, "member_count": 1284,
+                        "status": { "@type": role, "is_member": true }
+                    }
+                });
+                let sink: Arc<dyn DiagnosticSink> = Arc::new(MemorySink::new());
+                let seq = AtomicU64::new(session.last_seq);
+                if let Some(owned) =
+                    quill::telegram::client::copy_and_parse(&json.to_string(), &seq, &sink)
+                {
+                    session.apply(owned);
+                }
+            }
+            cx.notify();
+        });
+        frames(vcx);
+    };
+    set_role(&mut vcx, "chatMemberStatusCreator");
+
+    lang::isolate_thread();
+    for scale in [100, 150] {
+        if scale == 150 {
+            let mut pack = Snapshot::new("ru-fit", "ru", false);
+            pack.layer([(
+                "lng_profile_action_short_video_chat",
+                &PackValue::Ordinary("Групповой видеозвонок с участниками".into()),
+            )]);
+            lang::install(Some(pack));
+        }
+        app.update(&mut vcx, |app, cx| {
+            app.set_appearance(cx, |appearance| appearance.interface_scale_pct = scale);
+        });
+        frames(&mut vcx);
+        let video_in_row = shown(&mut vcx, "info-panel-video-chat");
+        let manage_in_row = shown(&mut vcx, "info-panel-manage");
+        vcx.update(|window, _| {
+            for id in [
+                "info-panel-mute",
+                "info-panel-manage",
+                "info-panel-video-chat",
+                "info-panel-more",
+            ] {
+                let Some(action) = window.try_find(id) else {
+                    continue;
+                };
+                let label = window.within(id).find("profile-action-label");
+                assert!(label.visible(), "{id} label is clipped at {scale}%");
+                assert!(
+                    label.bounds().left() >= action.bounds().left()
+                        && label.bounds().right() <= action.bounds().right(),
+                    "{id} label {:?} exceeds its control {:?} at {scale}%",
+                    label.bounds(),
+                    action.bounds(),
+                );
+            }
+        });
+        vcx.update(|window, cx| window.click("info-panel-more", cx));
+        frames(&mut vcx);
+        assert!(
+            labelled(&mut vcx, "Manage group") != manage_in_row,
+            "Manage is reachable once at {scale}%"
+        );
+        if !video_in_row {
+            assert!(labelled(
+                &mut vcx,
+                tr(keys::PROFILE_ACTION_SHORT_VIDEO_CHAT)
+            ));
+        }
+        let outside = vcx
+            .update(|window, _| gpui_kit::point(px(8.), window.viewport_size().height - px(14.)));
+        vcx.simulate_click(outside, gpui_kit::Modifiers::none());
+        frames(&mut vcx);
+    }
+
+    lang::install(None);
+    set_role(&mut vcx, "chatMemberStatusMember");
+    assert!(!shown(&mut vcx, "info-panel-manage"));
+    vcx.update(|window, cx| window.click("info-panel-more", cx));
+    frames(&mut vcx);
+    assert!(!labelled(&mut vcx, "Manage group"));
+}
