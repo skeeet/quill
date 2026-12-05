@@ -102,13 +102,16 @@ impl QuillApp {
         picker
     }
 
-    /// tdesktop's "Interface scale" (Settings > Chat settings). GPUI has no
-    /// window-wide scale factor, so this scales the rem size: text and
-    /// rem-based spacing follow, fixed-pixel widths (avatars, chat rows) do
-    /// not — the hint says so.
+    /// The window's interface scale. Message text size has its own control.
     pub(in crate::ui) fn appearance_scale_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.appearance.interface_scale_pct;
-        let mut row = div().flex().flex_wrap().gap_2().items_center();
+        let mut row = div()
+            .id("appearance-scale-controls")
+            .test_support()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center();
         for pct in quill::settings::INTERFACE_SCALE_CHOICES {
             row = row.child(self.appearance_chip(
                 format!("appearance-scale-{pct}"),
@@ -133,7 +136,10 @@ impl QuillApp {
     pub(in crate::ui) fn appearance_wallpaper_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.appearance.wallpaper.color();
         let mut row = div()
+            .id("appearance-wallpaper-controls")
+            .test_support()
             .flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(self.appearance_chip(

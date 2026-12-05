@@ -193,6 +193,8 @@ impl QuillApp {
     pub(in crate::ui) fn appearance_layout_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let picker = self.layout_picker(PREVIEW, cx);
         let section = div()
+            .id("appearance-layout-section")
+            .test_support()
             .flex()
             .flex_col()
             .gap_2()

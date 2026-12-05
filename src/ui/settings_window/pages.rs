@@ -14,10 +14,17 @@ use quill::settings_catalog::Page;
 /// one outlined surface.
 /// No surface when there is nothing to show (no tray, say).
 pub(super) fn cards(sections: impl IntoIterator<Item = AnyElement>) -> Option<AnyElement> {
+    settings_card(None, sections)
+}
+
+fn settings_card(
+    title: Option<&'static str>,
+    sections: impl IntoIterator<Item = AnyElement>,
+) -> Option<AnyElement> {
     let sections: Vec<AnyElement> = sections.into_iter().collect();
     (!sections.is_empty()).then(|| {
         group(
-            None,
+            title,
             [div()
                 .flex()
                 .flex_col()
@@ -101,22 +108,29 @@ impl QuillApp {
                     self.refresh_system_accent(cx);
                 }
                 column
+                    .children(settings_card(
+                        Some(tr(keys::Q_PREFS_LAYOUT_AND_DENSITY)),
+                        [
+                            self.appearance_layout_section(cx),
+                            self.appearance_compact_mode_section(cx),
+                            self.appearance_scale_section(cx),
+                        ],
+                    ))
                     .children(cards([
                         self.app_themes_section(cx),
                         self.appearance_auto_night_section(cx),
                     ]))
-                    .children(cards([self.appearance_peer_color_section(cx)]))
+                    .children(cards([
+                        self.appearance_peer_color_section(cx),
+                        self.appearance_glass_section(cx),
+                    ]))
+                    .children(cards([
+                        self.appearance_font_section(cx),
+                        self.appearance_font_family_section(cx),
+                    ]))
                     .children(cards([
                         self.appearance_wallpaper_section(cx),
                         self.appearance_telegram_wallpapers_section(cx),
-                    ]))
-                    .children(cards([
-                        self.appearance_scale_section(cx),
-                        self.appearance_layout_section(cx),
-                        self.appearance_compact_mode_section(cx),
-                        self.appearance_glass_section(cx),
-                        self.appearance_font_section(cx),
-                        self.appearance_font_family_section(cx),
                     ]))
                     .children(cards([
                         self.appearance_bubble_section(cx),

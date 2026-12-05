@@ -91,7 +91,11 @@ impl QuillApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = tr(keys::Q_PREFS_COMPACT_MODE);
-        let control = Switch::new("appearance-compact-mode")
+        let active = tr(match self.appearance.density {
+            Density::Compact => keys::Q_PREFS_DENSITY_COMPACT,
+            Density::Standard => keys::Q_PREFS_DENSITY_STANDARD,
+        });
+        let switch = Switch::new("appearance-compact-mode")
             .checked(self.appearance.density == Density::Compact)
             .accessibility_label(label)
             .on_click(cx.listener(|this, &on, _, cx| {
@@ -102,6 +106,21 @@ impl QuillApp {
                 };
                 this.set_appearance(cx, |appearance| appearance.density = density);
             }));
+        let control = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(switch)
+            .child(
+                div()
+                    .id("appearance-density-value")
+                    .test_support()
+                    .aria_label(active)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(active),
+            );
         let row = self.appearance_toggle_section(
             cx,
             label,
