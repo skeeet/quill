@@ -2,10 +2,39 @@
 
 use super::*;
 use crate::ui::menu_aim::MenuAimRow as _;
-use crate::ui::menu_surface::MenuRowCorners as _;
+use crate::ui::menu_surface::{MenuRowCorners as _, command_with_input};
+
+use super::chat_menu_submenus::{FOLDERS_ROW_ORDER, MUTE_ROW_ORDER};
 use crate::ui::status_note::StatusNote;
 use quill::go_to_message::{GoToTarget, MessageListContext, go_to_message_offered, go_to_target};
 use quill::lang::{keys, tr};
+
+fn grouped_chat_menu_rows(rows: Vec<(u8, AnyElement)>, cx: &App) -> Vec<AnyElement> {
+    let mut result = Vec::new();
+    let mut previous = None;
+    for (order, row) in rows {
+        let group = match order {
+            ..=49 => "conversation",
+            50..=69 => "organization",
+            _ => "safety",
+        };
+        if previous.is_some_and(|previous| previous != group) {
+            result.push(
+                div()
+                    .id(group)
+                    .test_support()
+                    .h(px(1.))
+                    .mx_2()
+                    .my_1()
+                    .bg(cx.theme().border)
+                    .into_any_element(),
+            );
+        }
+        previous = Some(group);
+        result.push(row);
+    }
+    result
+}
 
 impl QuillApp {
     /// Slice CL: dismiss the peek preview (click anywhere, the release
@@ -252,9 +281,8 @@ impl QuillApp {
                 .session()
                 .is_none_or(|s| s.direct_messages_role(chat.id).is_none());
 
-        // Telegram Desktop's chat menu: left-aligned rows with an icon, in
-        // its order (Archive, Pin, Mute, Mark as read/unread, Clear
-        // history, Delete chat); Quill's extras slot in before Delete.
+        // Common commands, organization, then safety and destructive actions.
+        // The row order also defines keyboard traversal.
         let mut rows: Vec<(u8, AnyElement)> = Vec::new();
         let row_hover = cx.theme().accent;
         macro_rules! item {
@@ -277,8 +305,8 @@ impl QuillApp {
                         .menu_key_target(row_key($order), &self.frame.menu.items, $cx)
                         .role(gpui_kit::Role::MenuItem)
                         .aria_label($label)
-                        .child(Icon::new($icon).size(px(16.)))
-                        .child($label)
+                        .child(Icon::new($icon).size(px(16.)).flex_none())
+                        .child(div().min_w_0().flex_1().truncate().child($label))
                         .menu_aim_row(row_key($order), $cx)
                         .on_click($cx.listener(move |$this, _, _, $cx| $body))
                         .into_any_element(),
@@ -306,8 +334,8 @@ impl QuillApp {
                         .menu_key_target(row_key($order), &self.frame.menu.items, $cx)
                         .role(gpui_kit::Role::MenuItem)
                         .aria_label($label)
-                        .child(Icon::new($icon).size(px(16.)))
-                        .child($label)
+                        .child(Icon::new($icon).size(px(16.)).flex_none())
+                        .child(div().min_w_0().flex_1().truncate().child($label))
                         .menu_aim_row(row_key($order), $cx)
                         .on_click($cx.listener(move |$this, _, $window, $cx| $body))
                         .into_any_element(),
@@ -322,10 +350,9 @@ impl QuillApp {
             .and_then(|session| quill::promotion::top_promotion(session, &chat))
             .cloned();
         let hideable = promotion.as_ref().is_some_and(|p| p.can_hide());
-        // tdesktop `Filler::addNewWindow` heads the chat-list menu.
         if self.can_open_chat_window(&chat) && !hideable {
             item_window!(
-                5,
+                51,
                 Lucide::ExternalLink,
                 "chat-menu-new-window",
                 tr(keys::CONTEXT_NEW_WINDOW),
@@ -342,7 +369,7 @@ impl QuillApp {
         // tdesktop `Filler::addHidePromotion`: announcements only.
         if hideable {
             item!(
-                6,
+                70,
                 Lucide::Trash,
                 "chat-menu-hide-promotion",
                 tr(keys::CONTEXT_HIDE_PSA),
@@ -359,7 +386,7 @@ impl QuillApp {
         }
         if promotion.is_none() {
             item!(
-                10,
+                55,
                 if archived {
                     Lucide::ArchiveRestore
                 } else {
@@ -380,7 +407,7 @@ impl QuillApp {
                 }
             );
             item!(
-                20,
+                56,
                 if pinned { Lucide::PinOff } else { Lucide::Pin },
                 "chat-menu-pin",
                 if pinned {
@@ -398,7 +425,7 @@ impl QuillApp {
             );
         }
         if let Some(row) = self.chat_menu_mute_row(menu, &chat, row_hover, cx) {
-            rows.push((30, row));
+            rows.push((MUTE_ROW_ORDER, row));
         }
         item!(
             40,
@@ -525,11 +552,12 @@ impl QuillApp {
         );
         // One item; the box asks whether to clear for the other side too.
         if offers_clear {
+            let label = command_with_input(tr(keys::Q_CHAT_CLEAR_HISTORY));
             item_window!(
-                60,
+                85,
                 Lucide::Eraser,
                 "chat-menu-clear",
-                tr(keys::Q_CHAT_CLEAR_HISTORY),
+                label.clone(),
                 this,
                 window,
                 cx,
@@ -545,11 +573,12 @@ impl QuillApp {
         // server offers (`reportChat` with no message ids, answered by a
         // `reportChatResult`).
         if chat.can_be_reported && self.live.is_some() {
+            let label = command_with_input(tr(keys::Q_CHAT_REPORT));
             item!(
-                70,
+                75,
                 Lucide::Flag,
                 "chat-menu-report",
-                tr(keys::Q_CHAT_REPORT),
+                label.clone(),
                 this,
                 cx,
                 {
@@ -576,7 +605,7 @@ impl QuillApp {
         if blockable.is_some() {
             let blocked = chat.blocked;
             item!(
-                75,
+                77,
                 Lucide::Ban,
                 "chat-menu-block",
                 if blocked {
@@ -600,11 +629,12 @@ impl QuillApp {
             );
         }
         if extras.export {
+            let label = command_with_input(tr(keys::PROFILE_EXPORT_CHAT));
             item!(
-                85,
+                59,
                 Lucide::Download,
                 "chat-menu-export",
-                tr(keys::PROFILE_EXPORT_CHAT),
+                label.clone(),
                 this,
                 cx,
                 {
@@ -618,15 +648,10 @@ impl QuillApp {
             rows.push((90, row));
         }
         if let Some(row) = self.chat_menu_folder_row(menu, &chat, row_hover, cx) {
-            rows.push((45, row));
+            rows.push((FOLDERS_ROW_ORDER, row));
         }
         rows.sort_by_key(|(order, _)| *order);
-        self.chat_menu_shell(
-            chat_id,
-            menu.position,
-            rows.into_iter().map(|(_, row)| row).collect(),
-            cx,
-        )
+        self.chat_menu_shell(chat_id, menu.position, grouped_chat_menu_rows(rows, cx), cx)
     }
 
     /// MED4: Instant View reader overlay (TGX behavior — attempt IV

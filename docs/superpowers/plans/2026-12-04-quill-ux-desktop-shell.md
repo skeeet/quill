@@ -34,10 +34,12 @@
 
 **Depends on** — DS-01 and SHELL-01's choice of primary controls. **Code** — [chat menu assembly](../../../src/ui/message_actions/close_chat_preview.rs), [submenu behavior](../../../src/ui/message_actions/chat_menu_submenus.rs), [menu shell](../../../src/ui/message_actions/top_person_menu.rs). Extend [context_menu_focus_tests.rs](../../../src/ui/context_menu_focus_tests.rs).
 
-- [ ] Add `chat_actions_menu_is_grouped_and_preserves_keyboard_order`. Open a group menu with notifications, poll, archive, report and export. Assert section boundaries and action order, Down skips separators, Escape restores the More button and keeps the chat open, and permission-gated entries are correct for admin/member and secret-chat fixtures.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill chat_actions_menu_is_grouped`. Confirm the failure is the flat or inconsistent presentation. In the header menu, also reproduce the Escape event reaching the conversation shortcut while More is open.
-- [ ] Put common chat/content actions first, organization and window actions next, and management/reporting last. Separate groups with existing menu primitives. Keep actions and shortcuts wired to their existing targets. Use an ellipsis for commands that require additional input. Keep existing confirmation paths for destructive actions.
-- [ ] Re-run the focused case, `context_menu_focus_tests` and `menu_targets_tests`. Check mouse, arrow and Escape behavior with a clipped menu label and when the active chat disappears.
+- [x] Add `chat_actions_menu_is_grouped_and_preserves_keyboard_order`. Open a group menu with notifications, poll, archive, report and export. Assert section boundaries and action order, Down skips separators, Escape restores the More button and keeps the chat open, and permission-gated entries are correct for admin/member and secret-chat fixtures.
+- [x] Run `cargo test --features demo-capture --locked --bin quill chat_actions_menu_is_grouped`. Confirm the failure is the flat or inconsistent presentation. In the header menu, also reproduce the Escape event reaching the conversation shortcut while More is open.
+- [x] Put common chat/content actions first, organization and window actions next, and management/reporting last. Separate groups with existing menu primitives. Keep actions and shortcuts wired to their existing targets. Use an ellipsis for commands that require additional input. Keep existing confirmation paths for destructive actions.
+- [x] Re-run the focused case, `context_menu_focus_tests` and `menu_targets_tests`. Check mouse, arrow and Escape behavior with a clipped menu label and when the active chat disappears.
+
+**Result** — Boost preceded Create poll in a flat header list. Escape went to the window shortcut and closed the conversation. Header More and the chat-row menu now group actions in drawing and keyboard order. A long localized command keeps its accessible name, and Escape dismisses More, keeps the chat open, and returns to the button. Enter reopens it. The offline UI covers the member-visible actions. The header facts suite covers export, reporting, management eligibility, and secret-chat exclusions. Native captures remain part of QA-03.
 
 ### SHELL-04 · Limit eye travel in a wide Classic conversation · P2
 

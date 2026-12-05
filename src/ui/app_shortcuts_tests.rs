@@ -308,3 +308,91 @@ fn conversation_header_exposes_one_primary_info_disclosure(cx: &mut TestAppConte
         }
     }
 }
+
+fn open_group_more(cx: &mut TestAppContext) -> (Entity<QuillApp>, VisualTestContext) {
+    let (app, mut vcx) = new_app_with_fixture(cx, LayoutStyle::Classic, "ready-info-group");
+    app.update(&mut vcx, |app, cx| app.close_info_panel(cx));
+    frames(&mut vcx);
+    vcx.update(|window, cx| window.click("chat-more-menu", cx));
+    frames(&mut vcx);
+    assert!(vcx.update(|window, _| window.find("popup-menu").visible()));
+    (app, vcx)
+}
+
+#[gpui_kit::test]
+fn chat_actions_menu_is_grouped_and_preserves_keyboard_order(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-chat-action-groups");
+    use quill::lang::{self, PackValue, Snapshot};
+    let poll_label = "Опрос для всех участников с предварительным просмотром вариантов ответов и выбором нескольких вариантов голосования";
+    lang::isolate_thread();
+    let mut pack = Snapshot::new("ru-menu-fit", "ru", false);
+    pack.layer([(
+        "qll_chat_create_poll",
+        &PackValue::Ordinary(poll_label.into()),
+    )]);
+    lang::install(Some(pack));
+    let (_app, mut vcx) = open_group_more(cx);
+    let items = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, _| {
+            let mut items: Vec<_> = gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|row| row.visible() && row.role() == Some(gpui_kit::Role::MenuItem))
+                .filter_map(|row| Some((row.bounds(), row.label()?.to_owned(), row.selected())))
+                .collect();
+            items.sort_by(|a, b| f32::from(a.0.top()).total_cmp(&f32::from(b.0.top())));
+            items
+        })
+    };
+    let visible = items(&mut vcx);
+    let labels = visible
+        .iter()
+        .map(|(_, label, _)| label.as_str())
+        .collect::<Vec<_>>();
+    let position = |label: &str| {
+        labels
+            .iter()
+            .position(|item| item.trim_end_matches('…') == label)
+            .unwrap_or_else(|| panic!("missing {label}: {labels:?}"))
+    };
+    let poll = position(poll_label);
+    let archive = position("Archive chat");
+    let boost = position("Boost group");
+    assert!(poll < archive && archive < boost, "{labels:?}");
+    for first in [archive, boost] {
+        let previous = &visible[first - 1].0;
+        let next = &visible[first].0;
+        assert!(
+            next.top() - previous.bottom() > px(4.),
+            "visible section divider"
+        );
+    }
+    for expected in labels {
+        vcx.simulate_keystrokes("down");
+        frames(&mut vcx);
+        let selected = items(&mut vcx)
+            .into_iter()
+            .find_map(|(_, label, selected)| (selected == Some(true)).then_some(label));
+        assert_eq!(selected.as_deref(), Some(expected));
+    }
+    lang::install(None);
+}
+
+#[gpui_kit::test]
+fn chat_actions_menu_is_grouped_escape_keeps_the_chat_open(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-chat-menu-escape");
+    let (app, mut vcx) = open_group_more(cx);
+    let chat = app.read_with(&vcx, |app, _| app.open_chat_id());
+    assert!(chat.is_some());
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    assert_eq!(app.read_with(&vcx, |app, _| app.open_chat_id()), chat);
+    vcx.update(|window, _| {
+        assert!(window.try_find("popup-menu").is_none());
+        assert_eq!(window.find("chat-more-menu").focused(), Some(true));
+    });
+
+    vcx.simulate_keystrokes("enter");
+    frames(&mut vcx);
+    assert!(vcx.update(|window, _| window.find("popup-menu").visible()));
+}

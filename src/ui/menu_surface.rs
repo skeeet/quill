@@ -12,6 +12,12 @@ use gpui_kit::component::popover_shape::concentric_radius;
 use gpui_kit::*;
 use quill::layout_style::Look;
 
+/// A command that needs more input before it can run.
+pub(super) fn command_with_input(label: &str) -> String {
+    let label = label.trim_end_matches(['.', '…']);
+    format!("{label}…")
+}
+
 pub(crate) trait MenuSurface: Styled + Sized {
     /// Rounded popover surface with the theme's border and a shadow, or
     /// glass while glass effects are on (`ui/glass`). The glass keeps a

@@ -4,6 +4,7 @@
 #![deny(clippy::indexing_slicing)]
 
 use super::app::QuillApp;
+use super::menu_surface::command_with_input;
 use super::navigation::NavigationAction;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::*;
@@ -131,7 +132,10 @@ impl QuillApp {
         if toolbar_info.is_some() && toolbar_info == menu_info {
             entries.retain(|entry| !matches!(entry, HeaderEntry::ViewProfile(_)));
         }
+        entries.sort_by_key(|entry| section(*entry));
         let anchor = self.header_menu_anchor();
+        let trigger = self.history.chat_more_trigger.clone();
+        let menu_name = tr(keys::Q_CHAT_CHAT_ACTIONS);
         let icons = entries
             .iter()
             .map(|entry| self.header_menu_icon(entry_icon(*entry, muted, archived)))
@@ -139,7 +143,8 @@ impl QuillApp {
         Button::new("chat-more-menu")
             .icon(gpui_kit::assets::IconName::EllipsisVertical)
             .ghost()
-            .accessibility_label(tr(keys::Q_CHAT_CHAT_ACTIONS))
+            .track_focus(&trigger)
+            .accessibility_label(menu_name)
             .on_click(|event, window, cx| {
                 if matches!(event, ClickEvent::Keyboard(_)) {
                     window.dispatch_action(
@@ -148,13 +153,27 @@ impl QuillApp {
                     );
                 }
             })
-            .dropdown_menu_with_anchor(anchor, move |mut menu, _, _| {
+            .dropdown_menu_with_anchor(anchor, move |menu, _, _| {
+                let mut menu = menu
+                    .accessibility_label(menu_name)
+                    .action_context(trigger.clone())
+                    .scrollable(true);
+                let mut previous = None;
                 for (entry, icon) in entries.iter().zip(icons.iter().copied()) {
+                    let group = section(*entry);
+                    if previous.is_some_and(|previous| previous != group) {
+                        menu = menu.separator();
+                    }
+                    previous = Some(group);
                     let (label, action) =
                         entry_label(*entry, muted, archived, view_toggle, is_secret);
                     let owner = owner.clone();
                     let entry = *entry;
-                    let item = PopupMenuItem::new(label);
+                    let item = PopupMenuItem::new(if needs_input(entry, muted) {
+                        command_with_input(label)
+                    } else {
+                        label.to_owned()
+                    });
                     let item = match icon {
                         Some(icon) => item.icon(icon),
                         None => item,
@@ -234,6 +253,58 @@ impl QuillApp {
         }
         cx.notify();
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ChatActionSection {
+    Conversation,
+    Organization,
+    Management,
+    Safety,
+}
+
+fn section(entry: HeaderEntry) -> ChatActionSection {
+    use ChatActionSection as Section;
+    use HeaderEntry as Entry;
+    match entry {
+        Entry::Mute
+        | Entry::NewTopic
+        | Entry::ViewProfile(_)
+        | Entry::ViewAsTopics
+        | Entry::CreatePoll
+        | Entry::ViewDiscussion
+        | Entry::Translate
+        | Entry::SharedMedia => Section::Conversation,
+        Entry::Wallpaper | Entry::Export | Entry::Archive | Entry::Folders | Entry::NewWindow => {
+            Section::Organization
+        }
+        Entry::Boost(_)
+        | Entry::Statistics
+        | Entry::Monetization
+        | Entry::AutoDelete
+        | Entry::ReceivedGifts
+        | Entry::Gift
+        | Entry::SendMoney
+        | Entry::AgentAccess => Section::Management,
+        Entry::Report | Entry::CloseSecretChat => Section::Safety,
+    }
+}
+
+fn needs_input(entry: HeaderEntry, muted: bool) -> bool {
+    use HeaderEntry as Entry;
+    (entry == Entry::Mute && !muted)
+        || matches!(
+            entry,
+            Entry::NewTopic
+                | Entry::CreatePoll
+                | Entry::Wallpaper
+                | Entry::Export
+                | Entry::Report
+                | Entry::Folders
+                | Entry::AutoDelete
+                | Entry::Gift
+                | Entry::CloseSecretChat
+        )
 }
 
 /// The label of an entry and, when an existing `NavigationAction` handles

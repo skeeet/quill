@@ -317,6 +317,14 @@ fn the_chat_menu_is_reachable_by_keyboard(cx: &mut TestAppContext) {
     let (app, mut vcx) = new_app(cx);
     let vcx = &mut vcx;
     open_chat_menu(&app, vcx);
+    vcx.update(|window, _| {
+        let organization = window.find("organization");
+        let mute = window.find("chat-menu-mute");
+        let archive = window.find("chat-menu-archive");
+        assert!(organization.visible());
+        assert!(mute.bounds().bottom() <= organization.bounds().top());
+        assert!(organization.bounds().bottom() <= archive.bounds().top());
+    });
     tab_lands_on_an_item(&app, vcx);
     focus_chat_list(&app, vcx);
     assert_walks_in_drawing_order(&app, vcx);

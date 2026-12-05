@@ -175,12 +175,11 @@ pub fn shortcut_rows() -> Vec<ShortcutRow> {
             tr(keys::Q_PREFS_SEARCH),
             ChatSearchOlder,
         ),
-        row(
-            "escape",
-            tr(keys::Q_PREFS_CLOSE_SEARCH_CANCEL),
-            tr(keys::Q_PREFS_SEARCH),
-            CancelSearch,
-        ),
+        ShortcutRow {
+            label: tr(keys::Q_PREFS_CLOSE_SEARCH_CANCEL),
+            section: tr(keys::Q_PREFS_SEARCH),
+            binding: KeyBinding::new("escape", CancelSearch, Some(CANCEL_SEARCH_CONTEXT)),
+        },
         // Parity slice 5: the handlers no-op (and let the keystroke reach
         // text inputs) unless the media viewer is open.
         row(

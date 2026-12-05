@@ -305,6 +305,11 @@ pub const REBINDABLE_ACTIONS: &[RebindableAction] = &[
     account_action!("show-account-6", keys::Q_PREFS_SWITCH_TO_ACCOUNT_6, "6"),
 ];
 
+// The app-wide Escape is a fallback while a Kit menu has focus. GPUI gives
+// bindings with no predicate the full context depth, so sorting alone would
+// resolve ties in favor of the later app binding.
+const CANCEL_SEARCH_CONTEXT: &str = "!PopupMenu && !PopoverContent";
+
 /// Parity slice (platform-custom-keybindings): build the key binding for a
 /// rebindable action id and keystroke string. Returns `None` for unknown ids
 /// or unparsable keystrokes (a bad saved pref never breaks startup).
@@ -361,7 +366,16 @@ pub fn keybinding_for(id: &str, keystroke: &str, cx: &App) -> Option<KeyBinding>
             _ => return None,
         },
     };
-    KeyBinding::load(keystroke, action, None, false, None, cx).ok()
+    let context = if id == "cancel-search" {
+        Some(
+            KeyBindingContextPredicate::parse(CANCEL_SEARCH_CONTEXT)
+                .ok()?
+                .into(),
+        )
+    } else {
+        None
+    };
+    KeyBinding::load(keystroke, action, context, false, None, cx).ok()
 }
 
 /// The composer link chord: Cmd+K on macOS, Ctrl+K elsewhere

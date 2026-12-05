@@ -8,7 +8,7 @@ use super::*;
 use crate::ui::context_menu_keys::ContextMenuItems;
 use crate::ui::menu_aim::MenuAimRow as _;
 use crate::ui::menu_states::{ChatMenuState, ChatMenuSubmenu};
-use crate::ui::menu_surface::MenuRowCorners as _;
+use crate::ui::menu_surface::{MenuRowCorners as _, command_with_input};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 use quill::chatlist_menu::{ExitEntry, exit_entry, mute_offered};
@@ -22,9 +22,9 @@ pub(super) use crate::ui::menu_surface::MENU_WIDTH;
 
 /// Sort order of the Mute row (and Unmute, which takes its place), shared by
 /// the row's key and its submenu-parent mark so the two cannot drift.
-const MUTE_ROW_ORDER: u8 = 30;
+pub(super) const MUTE_ROW_ORDER: u8 = 30;
 /// Sort order of the Add to folder row.
-const FOLDERS_ROW_ORDER: u8 = 45;
+pub(super) const FOLDERS_ROW_ORDER: u8 = 57;
 
 /// One menu row: icon, label, optional trailing marker. Danger rows read
 /// in the attention colour. `key` places it among the menu's keyboard items
@@ -60,7 +60,7 @@ pub(super) fn menu_row<I: Into<ElementId>>(
             Some(icon) => Icon::new(icon).size(px(16.)).into_any_element(),
             None => div().size(px(16.)).into_any_element(),
         })
-        .child(div().flex_1().child(label))
+        .child(div().min_w_0().flex_1().truncate().child(label))
 }
 
 impl QuillApp {
@@ -287,7 +287,7 @@ impl QuillApp {
         )
     }
 
-    /// The "Add to folder" row (order 45) with a submenu that lists every
+    /// The "Add to folder" row with a submenu that lists every
     /// folder, a check on the ones holding the chat. `None` without folders.
     pub(super) fn chat_menu_folder_row(
         &self,
@@ -402,7 +402,7 @@ impl QuillApp {
                     "chat-menu-delete"
                 },
                 Some(icon),
-                label.to_string(),
+                command_with_input(label),
                 true,
                 hover,
                 row_key(90),
