@@ -1,0 +1,83 @@
+# Quill desktop design system
+
+Quill is a desktop Telegram client for reading, navigating, and composing in a persistent workspace. Optimize for scanning a busy chat list, staying oriented while switching views, and moving between reading and replying by pointer or keyboard. Use native desktop conventions for focus, shortcuts, window chrome, and contextual menus.
+
+## Start here
+
+1. Choose the [layout and density](#layout-and-density) for the surface. Reuse the metrics supplied by the window and the selected appearance settings.
+2. Choose [semantic roles](#semantic-roles) and a [component contract](#component-contracts). Compose with pinned GPUI Kit components. Extend an existing role or component if the contract needs to grow.
+3. Use the [workspace example](#workspace-example) to check the component in context. Record new evidence with the [verification rules](#verification).
+
+The Rust owners below define the values drawn by the app. The [GPUI Kit Design Guides](../.claude/skills/gpui-kit-design-guides/references/design-guides.md) define the toolkit conventions. **Current** describes the implementation at this revision. **Rule** is a design decision to apply to new work. **Planned** is a target with verification pending.
+
+## Layout and density
+
+**Rule.** Keep folder navigation, open conversation, and inspector distinct. Keep the active chat and its draft while the list filters change. Preserve the existing keyboard route and restore focus when closing a temporary surface. Build Classic and Floating variants through shared chrome and layout metrics.
+
+| Current geometry at 100% interface scale | Classic Standard | Floating Standard | Classic / Floating Compact |
+| --- | ---: | ---: | ---: |
+| Title bar | 34 | 34 | 26 |
+| Icon-only control | 32 | 32 | 24 |
+| Base two-line chat row | 64 | 72 | 40 |
+| Chat avatar | 46 | 54 | 32 |
+| Row horizontal inset / avatar-to-text gap | 8 / 12 | 8 / 12 | 4 / 8 |
+| Sidebar inset / gap | 12 / 8 | 12 / 8 | 8 / 4 |
+| Header horizontal / vertical inset | 16 / 8 | 16 / 8 | 12 / 4 |
+| Composer vertical inset / control gap | 12 / 8 | 12 / 8 | 4 / 4 |
+| In-chat search field | 40 | 44 | 32 |
+
+Values are logical pixels from [density.rs](../src/density.rs). The [chat list sizing code](../src/chatlist_style.rs) adds space for preview lines and folder tags. Use the same sizing owner for virtual-list estimates and rendered rows. Preserve alignment and keyboard affordances in Compact.
+
+**Current.** Classic uses adjoining panes and a history backdrop. Floating uses cards with a 16-point gutter, an 8-point bar gap, and a conversation column capped at 696 points. Floating uses one-column Classic chrome at widths up to 600, a chat-list drawer from above 600 through 925, and a docked list above 925. Classic fits panes using the room available after the rail and inspector. The shell's window minimum width is 380. Read the actual effective layout from [shell layout](../src/ui/shell_layout/mod.rs), [layout_style.rs](../src/layout_style.rs), and [chrome helpers](../src/ui/chrome/mod.rs).
+
+**Rule.** Separate panes with spacing, a shared edge, or a surface change. Use the edge and radius chosen by [chrome frames](../src/ui/chrome/frames.rs), and use one overlay owner per surface. Respect both high contrast and reduced transparency. Check logical content width at 150% interface scale and inspect a constrained width with long labels. Keep the visible action label, or move the action to named overflow with a keyboard route.
+
+## Semantic roles
+
+Use the resolved GPUI Kit theme and the corresponding Quill roles. [Palette mapping](../src/ui/app_theme/kit_colors.rs) applies app themes to the kit, and [chat_theme.rs](../src/ui/chat_theme.rs) exposes chat-specific roles. Read the live foreground and its actual surface together for light, dark, high contrast, and custom themes.
+
+| Role | Current source and consumer | Rule |
+| --- | --- | --- |
+| Canvas and chat surfaces | Kit `background`, Quill canvas and bubble roles, [bubble_theme.rs](../src/ui/bubble_theme.rs), and [chrome frames](../src/ui/chrome/frames.rs) | Keep body text legible over its effective surface. Keep wallpaper behind the reading area or cards according to the layout. |
+| Sidebar and controls | Kit `sidebar`, `input`, surface and popover roles through [palette mapping](../src/ui/app_theme/kit_colors.rs) | Use the kit variant for rest, hover, pressed, disabled, and open states. A temporary overlay needs its own readable surface above the backdrop. |
+| Text and status | Kit `foreground` and `muted_foreground`, plus Quill `text_primary`, `text_muted`, success, warning, and danger | Keep conversation text, row titles, and action labels primary. Use secondary text for timestamps, status, and previews. Keep essential text readable in subdued states. |
+| Edges and elevation | Kit `border`, Quill `border`, and [chrome resolution](../src/layout_style.rs) | Use the smallest edge or elevation that makes the boundary clear. Separate glass layers through the existing chrome material treatment. |
+| Focus and selection | Kit `ring`, [pressable.rs](../src/ui/pressable.rs), and [row_ink.rs](../src/ui/chat_row/row_ink.rs) | Keep keyboard focus visible with the existing inset ring. Preserve distinct treatments for the open chat, a focused row, and checked rows. |
+| Accent, unread and danger | Quill `accent_strong`, `text_on_fill`, muted badge roles, and kit danger pairs in [palette mapping](../src/ui/app_theme/kit_colors.rs) | Give unread a number or label as well as color. Limit accent to selection and meaningful actions. Use danger for the destructive command at the point of confirmation. |
+| Overlay material and motion | [glass.rs](../src/glass.rs), [glass UI](../src/ui/glass/mod.rs), and [chrome helpers](../src/ui/chrome/mod.rs) | Glass resolves to solid with Reduce Transparency, high contrast, or the existing power rules. Reduced Motion uses still glass and bypasses applicable movement. Provide the same destination and focus behavior for either path. |
+
+### Typography and icons
+
+- **Current.** The interface uses the theme's platform font unless an installed user-selected font resolves. The base rem is 16 logical pixels. Appearance separately controls interface scale and message text size, with message text defaulting to 14 and ranging from 12 to 20. [Appearance](../src/ui/appearance/mod.rs), [font resolution](../src/ui/appearance_power.rs), [preference ranges](../src/settings/appearance.rs).
+- **Rule.** Use the kit body scale for interaction labels. Give chat and section titles semibold weight. Use secondary weight and color for status, preview, and timestamp. Truncate title and preview in bounded rows, keep the full identity available to accessibility, and wrap localizable instructions and error text where height is flexible. Keep the user's message text size independent of interface density.
+- **Current.** Folder and group actions use the kit's icon set. Folder glyphs map to known kit icons in [folder_glyphs.rs](../src/ui/folder_glyphs.rs). **Rule.** Keep optical size consistent within each toolbar. Use a named button and a tooltip when the icon carries the action alone. Provide text for scope changes and ambiguous commands.
+- **Rule.** At intended size, target at least 4.5:1 for small essential text and 3:1 for state graphics that carry meaning. Measure composited foreground and background, including hover and selected states where they change the pairing. Verify badge and sender-name pairs under [DS-02](superpowers/plans/2026-12-04-quill-ux-design-system.md#ds-02--make-essential-text-and-indicators-readable--p1).
+
+## Component contracts
+
+| Family and current owner | Anatomy and variants | Interaction and content rules |
+| --- | --- | --- |
+| Folder item. [folder_tabs.rs](../src/ui/folder_tabs.rs) | Icon and label as the current view permits, optional unread count, selection mark, and scope-aware tooltip. Top strip and leading rail use the same folder/filter IDs. | Preserve the user folder name. Label the built-in Unread filter and name its scope for assistive technology. Keep pointer and keyboard activation, focus, and drag rules usable. |
+| Chat row and Archive. [chat_row](../src/ui/chat_row/mod.rs), [archive_row.rs](../src/ui/archive_row.rs) | Leading avatar or Archive glyph, title and preview, trailing time/state. The row style owns rest, hover, selected, checked, and focus treatment. Archive has row and collapsed variants. | Keep titles readable under dense metadata. Use the regular selection path for an opened chat. **Planned.** Reserve a trailing metadata lane and provide one primary Archive destination with a fallback. |
+| Conversation header and pinned message. [header_view.rs](../src/ui/conversation/header_view.rs), [pin renderer](../src/ui/message_actions/unpin_from_banner.rs) | Chat identity and status lead. Actions trail. The pin offers a preview, jump, and list access. Header and composer belong to their chrome frames. | Put common actions on the header and lower-frequency actions in its menu. Keep pin jump and list access distinct and labeled. **Planned.** Use a one-line preview, a bounded pin list, and a clear dismissal when search takes over. |
+| Search. [chat_search_bar.rs](../src/ui/search_ui/chat_search_bar.rs), [search UI](../src/ui/search_ui/mod.rs) | Field, scope, result state, clear/close, and result navigation. Global and conversation search have separate scopes. | Model typing, loading, empty results, result selection, and dismissal. Keep Enter and Escape behavior in their scope and return focus to the invoking surface. **Planned.** Clarify the two search entry points and their visible scope. |
+| Action menu. [context menu keys](../src/ui/context_menu_keys.rs), [menu chrome](../src/ui/chrome/menu_shape.rs) | A named action per row, optional icon, optional submenu or keyboard hint. Menu surface sits above the triggering control. | Keep disclosure, disabled states, hover, and keyboard focus distinct. Preserve the target and return focus on Escape. Group by intent and preserve confirmation for destructive commands. |
+| Group Info actions. [group and channel panels](../src/ui/group_panels/user_info_panel.rs), [profile action row](../src/ui/profile_panels/action_row.rs) | Named actions on an inspector surface, with role-dependent membership and permissions. | Fit localized labels at the actual inspector width. **Planned.** Move lower-priority actions into accessible overflow where required. Keep common and destructive commands distinct. |
+| Composer. [composer_ui](../src/ui/composer_ui/mod.rs), [bar chrome](../src/ui/chrome/bars.rs) | Input, attachment and auxiliary controls, send/record, and contextual reply or edit surfaces. Density controls the bar's geometry. | Preserve the draft and the scope of the action. Keep editable focus, caret, multiline input, disabled/read-only state, and the current keyboard dispatch usable at minimum width. |
+| Status and recovery. [status_toast.rs](../src/ui/app_render/status_toast.rs), [send_prep.rs](../src/ui/send_prep.rs) | Status text, a note for transient feedback, and an item or draft when recovery belongs to it. | Keep error copy specific to the affected operation. Preserve the content and focus needed to recover. **Planned.** Add local recovery where a fixture verifies a gap. Retry must follow the original request and only include work eligible to retry. |
+
+## Workspace example
+
+Use a synthetic workspace with **North Pier / Operations and Dispatch**, a muted **Ремонт и обслуживание оборудования** with **31K** unread, a user folder named **Unread**, a group with eight pinned items, and a draft typed into the composer. At 1200 × 800, the folder control, two-line chat row, header, pin, message history, and composer should fit the same reading order in both layouts. The name is the strongest text cue in the list. The unread count, time, mute status, and focus treatment serve separate roles.
+
+- **Current evidence.** NAV-01 verifies active chat, draft, and history position across folder clicks, with and without dismissing a chat-row menu. NAV-02 verifies distinct labels and keyboard activation in the top strip, rail, and icon-only rail.
+- **Planned checks.** NAV-03 measures dense row alignment. CONV-01 measures the space returned by the one-line pin. QA-03 exercises the same example in both densities, light and dark, inside the Floating drawer band and at increased interface scale. See the [master plan](superpowers/plans/2026-12-04-quill-desktop-ux.md).
+
+## Verification
+
+1. Use [project rules](../AGENTS.md) and GPUI Kit headless tests for pointer input, typing, shortcuts, focus, selection, and layout bounds. Use the existing fixture infrastructure and deterministic clocks.
+2. Record the layout, density, theme, logical width, scale, and data conditions that affect the result. Distinguish a measured pair from a proposed value. Verify keyboard activation, clipped or translated text, and return focus.
+3. Ask before opening a real Quill window for screenshots, including the offline demos. Use a build from the reviewed revision and record visual findings separately from headless behavior.
+4. Update the shared role or component contract and its example in the same change when the shared API or pattern changes. Keep measured values linked to their owning code.
+
+[Verification matrix](superpowers/plans/2026-12-04-quill-ux-verification.md)

@@ -28,6 +28,8 @@ Rules every person and coding agent follows in this repository.
 - **Ask before opening app windows for screenshots.** Get user approval before
   opening a real Quill window for visual verification, including the offline
   screenshot demos in `.claude/skills/verify`.
+- **Name branches for the work.** Use a descriptive feature or fix name.
+  Keep authoring tool references out of source, documentation, and commits.
 - **Delete branches after merge.** GitHub deletes a PR's head branch
   when the PR merges; delete closed-PR branches and local branches and
   worktrees for merged work yourself. Long-lived branches are `main`,
@@ -46,6 +48,13 @@ python3 scripts/check-window-scope.py
 python3 scripts/check-layout-style.py
 bash scripts/check-file-size.sh
 ```
+
+## UI design system
+
+Before designing, implementing, or reviewing Quill UI, read and apply the
+[Quill design system](docs/design-system.md). Use its existing tokens,
+components, and interaction patterns. Update the design system when adding
+or changing a shared UI pattern.
 
 ## Globally installed UI/UX skills
 
