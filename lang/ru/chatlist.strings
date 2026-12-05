@@ -130,6 +130,7 @@
 "qll_chatlist_unarchiving" = "Разархивирование…";
 "qll_chatlist_unpinning" = "Снятие закрепления…";
 "qll_chatlist_unread_chats" = "Непрочитанных: {text}";
+"qll_chatlist_unread_count" = "Непрочитано: {count}";
 "qll_chatlist_unread_chats_2#one" = "{count} непрочитанный чат";
 "qll_chatlist_unread_chats_2#few" = "{count} непрочитанных чата";
 "qll_chatlist_unread_chats_2#many" = "{count} непрочитанных чатов";

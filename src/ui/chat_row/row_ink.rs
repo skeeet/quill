@@ -86,6 +86,25 @@ pub(in crate::ui) fn unread_badge_colors(
     )
 }
 
+/// Muted counts use the row's fill with a thin readable outline.
+/// The outline carries the boundary contrast; the number has its own
+/// stronger contrast target on the same surface.
+pub(super) fn muted_count_colors(ink: BadgeInk, preferred: Hsla, surface: Hsla) -> (Hsla, Hsla) {
+    use crate::ui::chat_theme::readable_on;
+    let preferred = match ink {
+        BadgeInk::Own => preferred,
+        BadgeInk::OnFill { text, .. } => text,
+    };
+    (
+        surface.blend(readable_on(preferred.opacity(0.62), surface, 3.)),
+        surface.blend(readable_on(
+            preferred,
+            surface,
+            quill::theme_colorize::WCAG_AA,
+        )),
+    )
+}
+
 /// A chat row's colours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) struct RowInk {

@@ -130,7 +130,7 @@ fn the_solid_row_is_readable_in_every_theme_and_accent() {
 
 #[test]
 fn muted_unread_count_meets_text_contrast_on_list_surfaces() {
-    use super::unread_badge_colors;
+    use super::{muted_count_colors, unread_badge_colors};
     use crate::ui::folder_tabs::folder_badge_colors;
     use gpui_kit::rgb;
 
@@ -156,6 +156,15 @@ fn muted_unread_count_meets_text_contrast_on_list_surfaces() {
         let tinted = over(theme.primary.opacity(0.25), theme.sidebar);
         let colors =
             |ink, surface| unread_badge_colors(ink, true, muted, active, on_active, surface);
+        for (surface, ink) in [
+            (theme.sidebar, BadgeInk::Own),
+            (tinted, BadgeInk::Own),
+            (selected.fill, selected.badges),
+        ] {
+            let (stroke, text) = muted_count_colors(ink, muted, surface);
+            assert!(ratio(stroke, surface) >= 3., "{name}: outline");
+            assert!(ratio(text, surface) >= 4.5, "{name}: count text");
+        }
         for (context, parent, (badge, text)) in [
             ("chat", theme.sidebar, colors(BadgeInk::Own, theme.sidebar)),
             (

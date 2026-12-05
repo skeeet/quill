@@ -18,9 +18,11 @@ Passed 28 focused headless tests covering navigation colors, pin geometry and co
 
 ### V2 · Dense chat-list hierarchy
 
-- [ ] Keep titles and the open chat above routine metadata. Remove routine channel, group, bot, and mute glyphs from the preview lane in Standard and Compact. Keep the security lock for secret chats, and keep peer type and mute in the accessible description and applicable actions. Reserve space for the count. Lower emphasis for muted unread counts with a quiet surface and a readable outline while leaving active counts filled.
-- [ ] Check the rendered status/metadata geometry and selection semantics at narrow sidebar widths with mixed scripts and a 31K count. Maintain at least 4.5:1 for counter labels and 3:1 for the identifying outline or fill in supported palettes, including selected rows.
-- [ ] Preserve muted, unread, mention, and manual-mark meaning in names or descriptions. Keep visible keyboard focus separate from open chat selection. Record tested states in the design system.
+- [x] Keep titles and the open chat above routine metadata. Remove routine channel, group, bot, and mute glyphs from the preview lane in Standard and Compact. Keep the security lock for secret chats, and keep peer type and mute in the accessible description and applicable actions. Reserve space for the count. Lower emphasis for muted unread counts with a quiet surface and a readable outline while leaving active counts filled.
+- [x] Check the rendered status/metadata geometry and selection semantics at narrow sidebar widths with mixed scripts and a 31K count. Maintain at least 4.5:1 for counter labels and 3:1 for the identifying outline or fill in supported palettes, including selected rows.
+- [x] Preserve muted, unread, mention, and manual-mark meaning in names or descriptions. Keep visible keyboard focus separate from open chat selection. Record tested states in the design system.
+
+Passed 30 focused headless tests. The 31K row has one count and no peer-type or mute glyph in its metadata lane at 240 and 300 points, in both layouts and densities. The accessible row gives channel type, mute state and the full count. The outline and text meet their contrast targets over the tested surfaces.
 
 ### A1 · Accessibility at larger scale
 

@@ -43,62 +43,68 @@ pub(in crate::ui) fn row_badges(
         })
 }
 
-pub(super) struct PeerGlyph {
-    icon: IconName,
-    color: Hsla,
-    pub(super) label: &'static str,
-}
-
-/// Quiet metadata beside the preview. Identity badges such as verification
-/// remain beside the title. Keeping type and mute here gives titles one
-/// leading edge regardless of peer type.
-pub(super) fn peer_glyphs(
+/// Keep the row's status available to accessibility even when the routine
+/// peer-type and mute glyphs are hidden from the compact metadata lane.
+pub(super) fn peer_description(
     chat: &ChatSummary,
     kind_icon: Option<IconName>,
-    muted_fg: Hsla,
-) -> [Option<PeerGlyph>; 2] {
+    unread: Option<(i32, bool)>,
+) -> String {
     let kind = match (&chat.kind, kind_icon) {
-        (ChatKind::Secret { .. }, _) => Some(PeerGlyph {
-            icon: IconName::Lock,
-            color: success().into(),
-            label: tr(keys::Q_PEOPLE_SECRET_CHAT),
-        }),
-        (_, Some(icon)) => Some(PeerGlyph {
-            icon,
-            color: muted_fg,
-            label: tr(match icon {
-                IconName::Megaphone => keys::Q_MISC_CHANNEL,
-                IconName::Users => keys::Q_MISC_GROUP,
-                _ => keys::Q_MEDIA_BOT,
-            }),
-        }),
-        _ => None,
+        (ChatKind::Secret { .. }, _) => Some(keys::Q_PEOPLE_SECRET_CHAT),
+        (_, Some(IconName::Megaphone)) => Some(keys::Q_MISC_CHANNEL),
+        (_, Some(IconName::Users)) => Some(keys::Q_MISC_GROUP),
+        (_, Some(_)) => Some(keys::Q_MEDIA_BOT),
+        (_, None) => None,
     };
-    let mute = chat.is_muted().then(|| PeerGlyph {
-        icon: IconName::BellOff,
-        color: muted_fg,
-        label: tr(keys::FILTERS_TYPE_NO_MUTED),
+    let unread = unread.map(|(count, dot)| unread_description(count, dot));
+    let mentions = (chat.unread_mention_count > 0).then(|| {
+        quill::lang::trn(
+            keys::Q_PEOPLE_TOPIC_INFO_MENTIONS_COUNT,
+            chat.unread_mention_count,
+        )
     });
-    [kind, mute]
+    [
+        kind.map(|key| tr(key).to_owned()),
+        chat.is_muted()
+            .then(|| tr(keys::FILTERS_TYPE_NO_MUTED).to_owned()),
+        unread,
+        mentions,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+pub(super) fn unread_description(count: i32, dot: bool) -> String {
+    if dot {
+        tr(keys::Q_CHATLIST_MARKED_AS_UNREAD_2).into()
+    } else {
+        tr_with(
+            keys::Q_CHATLIST_UNREAD_COUNT,
+            &[("count", &count.to_string())],
+        )
+    }
 }
 
 pub(super) fn trailing_preview_metadata(
-    glyphs: [Option<PeerGlyph>; 2],
+    chat_id: ChatId,
+    secret: bool,
     receipt: Option<IconName>,
     muted_fg: Hsla,
     badges: Option<AnyElement>,
 ) -> impl IntoElement {
     div()
+        .id(("chat-row-metadata", chat_id.0 as u64))
+        .test_support()
         .flex()
         .flex_none()
         .gap_1()
         .items_center()
-        .children(
-            glyphs
-                .into_iter()
-                .flatten()
-                .map(|glyph| row_glyph(glyph.icon, glyph.color)),
-        )
+        .when(secret, |lane| {
+            lane.child(row_glyph(IconName::Lock, success().into()))
+        })
         .when_some(receipt, |lane, icon| lane.child(row_glyph(icon, muted_fg)))
         .children(badges)
 }

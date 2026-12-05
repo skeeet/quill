@@ -193,14 +193,21 @@ pub(super) fn unread_pill(
     // 0..1 scale-in progress (1 = settled); see `quill::row_fx`.
     scale: f32,
 ) -> AnyElement {
-    let (bg, fg) = unread_badge_colors(
-        ink,
-        muted,
-        bg_badge_muted().into(),
-        accent_strong().into(),
-        text_on_fill().into(),
-        surface,
-    );
+    let (bg, fg, stroke) = if muted && !dot {
+        let (stroke, fg) =
+            super::row_ink::muted_count_colors(ink, bg_badge_muted().into(), surface);
+        (surface, fg, Some(stroke))
+    } else {
+        let (bg, fg) = unread_badge_colors(
+            ink,
+            muted,
+            bg_badge_muted().into(),
+            accent_strong().into(),
+            text_on_fill().into(),
+            surface,
+        );
+        (bg, fg, None)
+    };
     let label = if count > 999 {
         format!("{}K", count / 1000)
     } else {
@@ -234,11 +241,8 @@ pub(super) fn unread_pill(
         .text_color(fg)
         .text_xs()
         .font_semibold()
-        .aria_label(if dot {
-            tr(keys::Q_CHATLIST_MARKED_AS_UNREAD_2).to_string()
-        } else {
-            format!("{count} unread")
-        })
+        .when_some(stroke, |badge, color| badge.border_1().border_color(color))
+        .aria_label(super::row_badges::unread_description(count, dot))
         .when(!dot, |this| this.child(label))
         .into_any_element()
 }

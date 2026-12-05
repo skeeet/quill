@@ -357,13 +357,6 @@ pub(super) fn session_chat_row(
         ),
     };
     let muted_fg = ink.secondary;
-    let peer_glyphs = row_badges::peer_glyphs(chat, kind_icon, muted_fg);
-    let peer_description = peer_glyphs
-        .iter()
-        .flatten()
-        .map(|glyph| glyph.label)
-        .collect::<Vec<_>>()
-        .join(" · ");
     let stamp = match promotion.as_ref() {
         Some(badge) => Some((RowStatusIcon::None, badge.label.clone())),
         None => row_stamp(chat),
@@ -448,6 +441,8 @@ pub(super) fn session_chat_row(
         Some(forum) => (forum.unread_topics > 0).then_some((forum.unread_topics, false)),
         None => chat_unread_indicator(chat),
     };
+    let peer_description = row_badges::peer_description(chat, kind_icon, unread_indicator);
+    let secret = matches!(chat.kind, ChatKind::Secret { .. });
     let has_reactions = chat.unread_reaction_count > 0;
     // The counters at the trailing edge: on the topics line of a forum row,
     // else on the preview line.
@@ -838,7 +833,7 @@ pub(super) fn session_chat_row(
                                     }
                                 })
                                 .child(row_badges::trailing_preview_metadata(
-                                    peer_glyphs, receipt, muted_fg, plain_badges,
+                                    id, secret, receipt, muted_fg, plain_badges,
                                 )),
                         ),
                 ),

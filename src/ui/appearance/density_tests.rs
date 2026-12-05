@@ -313,7 +313,7 @@ fn dense_chat_rows_reserve_title_and_metadata_lanes(cx: &mut TestAppContext) {
                 assert_eq!(muted_channel.selected(), Some(false), "{context:?}");
                 assert_eq!(
                     muted_channel.description(),
-                    Some("Channel · Muted"),
+                    Some("Channel · Muted · 31000 unread"),
                     "{context:?}"
                 );
             });
@@ -324,6 +324,11 @@ fn dense_chat_rows_reserve_title_and_metadata_lanes(cx: &mut TestAppContext) {
             let stamp_b = bounds(&mut vcx, ("chat-row-stamp", 12u64));
             let preview = bounds(&mut vcx, ("chat-row-preview", 12u64));
             let badge = bounds(&mut vcx, ("unread-pill", 12u64));
+            let metadata = bounds(&mut vcx, ("chat-row-metadata", 12u64));
+            assert_eq!(
+                metadata, badge,
+                "the muted channel's lane only needs its count: {context:?}"
+            );
             assert_eq!(stamp_a.right(), stamp_b.right(), "{context:?}");
             assert_eq!(stamp_b.right(), badge.right(), "{context:?}");
             assert!(preview.right() <= badge.left(), "{context:?}");
