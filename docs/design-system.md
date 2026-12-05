@@ -87,10 +87,25 @@ Check arbitrary wallpapers behind plain messages, glass reflections, and transit
 
 ## Workspace example
 
-Use a synthetic workspace with **North Pier / Operations and Dispatch**, a muted **Ремонт и обслуживание оборудования** with **31K** unread, a user folder named **Unread**, a group with eight pinned items, and a draft typed into the composer. At 1200 × 800, the folder control, two-line chat row, header, pin, message history, and composer should fit the same reading order in both layouts. The name is the strongest text cue in the list. The unread count, time, mute status, and focus treatment serve separate roles.
+Start with the regular signed-in chat workspace and the shared theme roles, density metrics, folder controls, chat rows, conversation frames and composer. The quiet case has a short chat list, one open conversation and an empty composer. The busy case adds **North Pier / Operations and Dispatch**, a muted **Ремонт и обслуживание оборудования** with **31K** unread, a custom **Unread** folder, eight pins in a group, and a typed draft. Use synthetic data in both cases.
 
-- **Current evidence.** NAV-01 verifies active chat, draft, and history position across folder clicks, with and without dismissing a chat-row menu. NAV-02 verifies distinct labels and keyboard activation in the top strip, rail, and icon-only rail. NAV-03 verifies aligned titles and metadata, stable row heights, and independent keyboard selection at 240 and 300 logical points in Classic and Floating, both Standard and Compact. NAV-04 verifies the Archive destination, the fallback while resizing into the Floating drawer, and keyboard access from both surfaces. CONV-01 verifies 36- and 32-point pin bars and jump landings with one and eight pins, including 150% scale.
-- **Planned checks.** QA-03 exercises the same example in both densities, light and dark, inside the Floating drawer band and at increased interface scale. See the [master plan](superpowers/plans/2026-12-04-quill-desktop-ux.md).
+| Window | Composition |
+| --- | --- |
+| 1200 × 800, Classic or Floating | Keep folder navigation, chat list, conversation header, pin, history and input in that reading order. Classic uses adjoining surfaces. Floating uses the shared card edge, gutters and pill lanes. Chat titles align after their avatars. The time and unread count remain easy to scan alongside a long title or preview. |
+| 800 × 700, Floating | The list opens as a drawer over the conversation. Chats receives the returning focus when the drawer closes. A chat picked in the drawer opens with composer focus when available. The draft and dock setting keep their existing owners. |
+| 380 × 480, single column | Back returns to the list. Global Search has a named fallback when the list is hidden. The conversation and composer use the available column width. |
+| Wide Classic with the inspector | The history and composer align within the remaining pane. Its usual reading column stops at 760 points. The 880-point Adaptive threshold uses the actual pane width when enabled. |
+
+For the busy interaction state, keep the group open while switching to a folder that excludes it. Reopen All, expand the pinned list, and select Find in chat. Search closes the list and retains the active pin and the reading position. Escape closes the nested surface first and returns focus to the relevant disclosure. The documented palette, control spacing and focus roles apply through each step.
+
+| Evidence | Verified behavior |
+| --- | --- |
+| [Navigation microplans](superpowers/plans/2026-12-04-quill-ux-navigation.md) | Draft and history survive filtering. Built-in Unread and the custom folder are distinguishable. At 240 and 300 logical points, both densities preserve aligned chat titles and trailing metadata. The Floating drawer routes pointer, shortcut and Escape with the same breakpoints at 100% and 150%. |
+| [Pins and search microplans](superpowers/plans/2026-12-04-quill-ux-pins-search.md) | Both densities keep the pin preview to one line. Eight pins stay in a bounded list. Headless clicks and keys exercise pin jump, search scope, category selection, and the focus and account handoff. |
+| [Desktop shell microplans](superpowers/plans/2026-12-04-quill-ux-desktop-shell.md) | Long localized inspector actions remain reachable through More at 150%. Chat menu arrows skip dividers; Escape keeps the conversation open and returns focus. Classic holds its history anchor and draft across resize and inspector changes. |
+| [Appearance and contrast microplans](superpowers/plans/2026-12-04-quill-ux-design-system.md) | Measured unread and sender colors meet the documented targets on the tested surfaces. Settings search highlights the right controls after reordering, including the narrow 150% fixture with longer German text. |
+
+Native macOS evidence is part of [QA-03](superpowers/plans/2026-12-04-quill-ux-verification.md). That gate covers rendered materials and busy wallpapers, workspaces with increased interface scale, and any approved keyboard or accessibility observations made in the real window. The contrast table records the settled surfaces measured so far.
 
 ## Verification
 
