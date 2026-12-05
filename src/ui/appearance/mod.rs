@@ -213,6 +213,9 @@ impl QuillApp {
                 // and fills at WCAG AA.
                 super::app_theme::kit_colors::ensure_danger_aa(colors, dark);
             }
+            if !hc {
+                super::app_theme::kit_colors::separate_navigation(colors);
+            }
             // The rem size stays at the kit's default: the interface scale
             // zooms whole windows instead (below), so scaling rems too
             // would apply it twice.

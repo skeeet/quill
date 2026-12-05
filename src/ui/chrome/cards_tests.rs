@@ -297,3 +297,38 @@ fn floating_drawer_exposes_chats_and_returns_focus(cx: &mut TestAppContext) {
     }
     crate::ui::interface_zoom::set_initial_zoom(1.);
 }
+
+#[gpui_kit::test]
+fn floating_chrome_respects_system_solid_material(cx: &mut TestAppContext) {
+    use crate::ui::glass::{self, probe::SystemGlass};
+    use quill::glass::{GlassLook, Material, SolidReason};
+
+    let _prefs = own_appearance_prefs("quill-floating-solid-material");
+    let (app, mut vcx) = open(cx, 1200., LayoutStyle::Floating);
+    for (settings, reason) in [
+        (
+            SystemGlass {
+                reduce_transparency: true,
+                ..Default::default()
+            },
+            SolidReason::ReduceTransparency,
+        ),
+        (
+            SystemGlass {
+                increase_contrast: true,
+                ..Default::default()
+            },
+            SolidReason::HighContrast,
+        ),
+    ] {
+        vcx.update(|_, cx| {
+            glass::set_choice(Material::Glass, Default::default(), false, cx);
+            glass::set_system(settings, cx);
+            assert_eq!(glass::look(cx), GlassLook::Solid(reason));
+            assert!(app.read(cx).card_glass(cx).is_none());
+        });
+        frames(&mut vcx);
+        assert!(vcx.debug_bounds("sidebar-card").is_some());
+        assert!(vcx.debug_bounds("conversation-slot").is_some());
+    }
+}

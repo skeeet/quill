@@ -51,6 +51,30 @@ fn readable_hsla(color: Hsla, against: Hsla) -> Hsla {
     }
 }
 
+/// Give navigation its own surface when a palette makes it nearly identical
+/// to the canvas. This distinction is decorative; semantic controls keep
+/// their own contrast targets.
+fn navigation_surface(sidebar: Hsla, background: Hsla) -> Hsla {
+    let sidebar = background.blend(sidebar);
+    let adjusted = quill::theme_colorize::readable(rgb_of(sidebar), rgb_of(background), 1.18);
+    if adjusted == rgb_of(sidebar) {
+        sidebar
+    } else {
+        hsla((adjusted << 8) | 0xff)
+    }
+}
+
+/// Use the same navigation surface in kit and palette themes. Where the
+/// surface moves towards its text, keep muted labels readable on it too.
+pub(crate) fn separate_navigation(colors: &mut ThemeColor) {
+    let previous = colors.sidebar;
+    colors.sidebar = navigation_surface(previous, colors.background);
+    if colors.sidebar != previous {
+        colors.sidebar_foreground = readable_hsla(colors.sidebar_foreground, colors.sidebar);
+        colors.muted_foreground = readable_hsla(colors.muted_foreground, colors.sidebar);
+    }
+}
+
 /// Destructive colours keep WCAG AA whatever the source red is (the kit's
 /// own red is 3.8:1 on white, Day's attention red 3.8:1 too): the text
 /// colour against the background, the button fill against its label.
@@ -228,6 +252,23 @@ pub(crate) fn apply(colors: &mut ThemeColor, palette: &Palette) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn navigation_separates_from_near_matching_dark_and_light_canvases() {
+        use super::{hsla, navigation_surface, rgb_of};
+        use quill::theme_colorize::contrast;
+        for (canvas, ink, distinct) in [
+            (0x0b0b0b, 0xf3f4f5, 0x303740),
+            (0xfbfafa, 0x202124, 0xdde2e5),
+        ] {
+            let bg = hsla((canvas << 8) | 0xff);
+            let surface = rgb_of(navigation_surface(bg, bg));
+            assert!(contrast(surface, canvas) >= 1.18);
+            assert!(contrast(surface, ink) >= 4.5);
+            let chosen = hsla((distinct << 8) | 0xff);
+            assert_eq!(navigation_surface(chosen, bg), chosen);
+        }
+    }
+
     use super::{apply, hsla};
 
     use super::rgb_of as hsla_to_rgb;

@@ -230,7 +230,7 @@ pub(super) fn pill<E: Styled + FluentBuilder>(
         Some(lens) => lens_on(this, chrome, theme, lens),
         None => surface(this, chrome, theme, None)
             .when(chrome.elevation == Elevation::Shadowed, |this| {
-                this.shadow(card_shadow(theme))
+                this.shadow(vec![card_shadow(theme)])
             }),
     }
 }
@@ -296,7 +296,7 @@ pub(in crate::ui) fn card<E: Styled + FluentBuilder>(
             None => this
                 .rounded(card_in(chrome.metrics, theme))
                 .when(chrome.elevation == Elevation::Shadowed, |this| {
-                    this.shadow(card_shadow(theme))
+                    this.shadow(vec![card_shadow(theme)])
                 }),
         }),
     }
@@ -307,26 +307,17 @@ pub(in crate::ui) fn card_clip<E: Styled>(this: E) -> E {
     this.overflow_hidden().clip_rounded()
 }
 
-/// A card's shadow over the wallpaper: a soft, close one and a wider,
-/// fainter one (Web K's `--menu-box-shadow` family, in the theme's ink).
-pub(in crate::ui) fn card_shadow(theme: &Theme) -> Vec<BoxShadow> {
-    let ink = if theme.is_dark() { 0.32 } else { 0.12 };
-    vec![
-        BoxShadow {
-            color: hsla(0., 0., 0., ink),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(2.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-        BoxShadow {
-            color: hsla(0., 0., 0., ink * 0.6),
-            offset: point(px(0.), px(4.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-    ]
+/// Steady chrome uses one close shadow. The drawer adds its own separated
+/// overlay depth where it covers the conversation.
+fn card_shadow(theme: &Theme) -> BoxShadow {
+    let ink = if theme.is_dark() { 0.26 } else { 0.10 };
+    BoxShadow {
+        color: hsla(0., 0., 0., ink),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(3.),
+        spread_radius: px(0.),
+        inset: false,
+    }
 }
 
 /// The surface the hidden column peeks in on: kit's sheet surface (the

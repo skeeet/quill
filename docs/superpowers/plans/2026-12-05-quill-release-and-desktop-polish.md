@@ -10,9 +10,11 @@ Startup investigation found the existing no-credentials development preview. The
 
 ### V1 · Pane boundaries and materials
 
-- [ ] Separate the live navigation frame from the history canvas with a restrained semantic surface and usable edge. Keep Classic's shared boundary and Floating's docked card distinct. Keep strong elevation on transient navigation.
-- [ ] Reduce elevation and hidden decorative layers for steady header and composer chrome. Use a single material for Floating's header and pinned preview, and a solid legible surface for Classic's pin. Reuse current material resolution for high contrast and Reduce Transparency.
-- [ ] Check the shared resolver in light and dark, with bright and dark backdrop samples and solid fallback. Verify the existing pin, drawer, and composer layout geometry and update the relevant design-system contracts.
+- [x] Separate the live navigation frame from the history canvas with a restrained semantic surface and usable edge. Keep Classic's shared boundary and Floating's docked card distinct. Keep strong elevation on transient navigation.
+- [x] Reduce elevation and hidden decorative layers for steady header and composer chrome. Use a single material for Floating's header and pinned preview, and a solid legible surface for Classic's pin. Reuse current material resolution for high contrast and Reduce Transparency.
+- [x] Check the shared resolver in light and dark, with bright and dark backdrop samples and solid fallback. Verify the existing pin, drawer, and composer layout geometry and update the relevant design-system contracts.
+
+Passed 28 focused headless tests covering navigation colors, pin geometry and contrast, card and drawer layout, glass recipes, and the simulated solid accessibility fallback. Native wallpaper compositing was outside the headless pass.
 
 ### V2 · Dense chat-list hierarchy
 

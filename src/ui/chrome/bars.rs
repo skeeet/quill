@@ -31,6 +31,11 @@ fn line<E: Styled>(this: E, line: BarLine, theme: &Theme) -> E {
 /// Extra room under the pinned bar at the foot of Floating's header card.
 const PINNED_CARD_FOOT: f32 = 4.;
 
+/// A quiet band distinguishes the Classic pin from the title strip.
+fn pinned_surface(background: Hsla, foreground: Hsla) -> Hsla {
+    background.blend(foreground.opacity(0.035))
+}
+
 /// How far a tinted bar sits in from its card's edge.
 const TINT_INSET: f32 = 6.;
 
@@ -112,7 +117,14 @@ impl QuillApp {
             .flex_none()
             .px(px(m.header_inset_x));
         match self.look() {
-            Look::Lines => line(bar.bg(cx.theme().background), BarLine::Under, cx.theme()),
+            Look::Lines => {
+                let theme = cx.theme();
+                line(
+                    bar.bg(pinned_surface(theme.background, theme.foreground)),
+                    BarLine::Under,
+                    theme,
+                )
+            }
             Look::Cards => bar.pb(px(PINNED_CARD_FOOT)),
         }
     }
@@ -157,3 +169,20 @@ pub(in crate::ui) fn notice_corners<E: Styled>(this: E, metrics: &ChromeMetrics)
 
 /// Web K's `$border-radius`.
 const NOTICE_RADIUS: f32 = 12.;
+
+#[cfg(test)]
+mod tests {
+    use super::pinned_surface;
+    use gpui_kit::{Rgba, rgb};
+
+    #[test]
+    fn classic_pin_keeps_its_solid_text_surface() {
+        for (canvas, foreground) in [(0x0b0b0b, 0xf3f4f5), (0xfbfafa, 0x202124)] {
+            let surface = pinned_surface(rgb(canvas).into(), rgb(foreground).into());
+            let sample = u32::from(Rgba::from(surface)) >> 8;
+            assert_ne!(sample, canvas);
+            assert_eq!(surface.a, 1.);
+            assert!(quill::theme_colorize::contrast(sample, foreground) >= 4.5);
+        }
+    }
+}
