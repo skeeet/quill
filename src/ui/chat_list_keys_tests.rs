@@ -348,3 +348,151 @@ fn arrows_in_the_search_field_walk_the_results_and_enter_opens_one(cx: &mut Test
     assert_eq!(open_chat(&app, vcx), Some(target));
     assert!(!app.update(vcx, |app, _| app.search_is_open()));
 }
+
+fn open_folder_navigation(cx: &mut TestAppContext) -> (Entity<QuillApp>, VisualTestContext) {
+    let (app, mut vcx) = crate::ui::history::demo_chat::open(cx, 120);
+    vcx.update(|_, cx| bind_keys(cx));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.appearance.folder_tabs_view = quill::folder_icons::FolderTabsView::Left;
+        if let Some(session) = app.demo_session.as_mut() {
+            use quill::diagnostics::{DiagnosticSink, MemorySink};
+            use std::sync::{Arc, atomic::AtomicU64};
+
+            let sink: Arc<dyn DiagnosticSink> = Arc::new(MemorySink::new());
+            let seq = AtomicU64::new(session.last_seq);
+            for json in [
+                r#"{"@type":"updateChatReadInbox","chat_id":11,"last_read_inbox_message_id":2119,"unread_count":0}"#,
+                r#"{"@type":"updateChatReadInbox","chat_id":12,"last_read_inbox_message_id":40,"unread_count":1}"#,
+                r#"{"@type":"updateChatPosition","chat_id":13,"position":{"list":{"@type":"chatListMain"},"order":"0"}}"#,
+                r#"{"@type":"updateChatPosition","chat_id":13,"position":{"list":{"@type":"chatListArchive"},"order":"10"}}"#,
+                r#"{"@type":"updateChatPosition","chat_id":12,"position":{"list":{"@type":"chatListFolder","chat_folder_id":7},"order":"20"}}"#,
+            ] {
+                if let Some(update) = quill::telegram::client::copy_and_parse(json, &seq, &sink) {
+                    session.apply(update);
+                }
+            }
+            session.chat_list.chat_folders.push(quill::telegram::envelope::ChatFolderInfo {
+                id: 7,
+                name: "Work".into(),
+                icon_name: String::new(),
+                color_id: -1,
+                is_shareable: false,
+                has_my_invite_links: false,
+            });
+        }
+        app.composer.update(cx, |input, cx| input.focus(window, cx));
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+    vcx.simulate_input("draft while browsing");
+    frames(&mut vcx);
+    app.update(&mut vcx, |app, cx| {
+        app.history.scroller.update(cx, |state, cx| {
+            assert!(state.scroll_to_offset(
+                gpui_kit::ListOffset {
+                    item_ix: 40,
+                    offset_in_item: px(12.),
+                },
+                cx,
+            ));
+        });
+    });
+    frames(&mut vcx);
+    assert!(!app.read_with(&vcx, |app, cx| {
+        app.history.scroller.read(cx).is_following_tail()
+    }));
+    assert_eq!(open_chat(&app, &mut vcx), Some(ChatId(11)));
+    assert_eq!(
+        app.read_with(&vcx, |app, cx| app.composer.read(cx).value()),
+        "draft while browsing"
+    );
+    (app, vcx)
+}
+
+fn check_folder_navigation(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) {
+    use crate::ui::app::ChatListFilter;
+
+    let snapshot = |vcx: &VisualTestContext| {
+        app.read_with(vcx, |app, cx| {
+            let top = app.history.scroller.read(cx).logical_scroll_top();
+            (
+                app.session().map(|session| session.view_generation),
+                app.composer.read(cx).value(),
+                top.item_ix,
+                top.offset_in_item,
+            )
+        })
+    };
+    let before = snapshot(vcx);
+    for (slot, filter, folder, other_chat) in [
+        (2usize, ChatListFilter::Unread, None, ChatId(12)),
+        (1, ChatListFilter::All, Some(7), ChatId(12)),
+        (3, ChatListFilter::Archived, None, ChatId(13)),
+        (0, ChatListFilter::All, None, ChatId(12)),
+    ] {
+        vcx.update(|window, cx| window.click(("folder-rail-item", slot), cx));
+        frames(vcx);
+        assert_eq!(
+            app.read_with(vcx, |app, _| (
+                app.chat_list.view.filter(),
+                app.chat_list.view.folder()
+            )),
+            (filter, folder)
+        );
+        let rows = listed(app, vcx);
+        assert!(
+            rows.contains(&other_chat),
+            "fixture chat is listed in {filter:?}"
+        );
+        assert_eq!(rows.contains(&ChatId(11)), slot == 0, "{filter:?}");
+        assert_eq!(open_chat(app, vcx), Some(ChatId(11)), "{filter:?}");
+        assert_eq!(highlighted(app, vcx), None, "{filter:?}");
+        assert_eq!(snapshot(vcx), before, "{filter:?}");
+    }
+
+    vcx.update(|window, cx| window.click(("chat-row", 12u64), cx));
+    frames(vcx);
+    assert_eq!(open_chat(app, vcx), Some(ChatId(12)));
+}
+
+#[gpui_kit::test]
+fn folder_filter_preserves_open_chat_and_draft(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open_folder_navigation(cx);
+    check_folder_navigation(&app, &mut vcx);
+}
+
+#[gpui_kit::test]
+fn folder_filter_preserves_open_chat_with_menu_escape(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open_folder_navigation(cx);
+    let position = vcx.update(|window, _| window.find(("chat-row", 11u64)).bounds().center());
+    vcx.simulate_mouse_down(
+        position,
+        gpui_kit::MouseButton::Right,
+        gpui_kit::Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        position,
+        gpui_kit::MouseButton::Right,
+        gpui_kit::Modifiers::none(),
+    );
+    frames(&mut vcx);
+    assert_eq!(
+        app.read_with(&vcx, |app, _| app
+            .message_ui
+            .menu
+            .row()
+            .map(|row| row.chat_id)),
+        Some(ChatId(11))
+    );
+    press(&mut vcx, "down");
+    assert!(vcx.update(|window, cx| app.read(cx).frame.menu.focus.contains_focused(window, cx)));
+    press(&mut vcx, "escape");
+    assert!(app.read_with(&vcx, |app, _| !app.context_menu_open()));
+    assert_eq!(
+        app.read_with(&vcx, |app, cx| app.composer.read(cx).value()),
+        "draft while browsing"
+    );
+    assert_eq!(open_chat(&app, &mut vcx), Some(ChatId(11)));
+    check_folder_navigation(&app, &mut vcx);
+}
