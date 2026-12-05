@@ -609,7 +609,6 @@
 "qll_chat_this_message_is_unavailable" = "This message is unavailable.";
 "qll_chat_this_topic_is_closed_new" = "This topic is closed — new messages are disabled.";
 "qll_chat_this_user" = "this user";
-"qll_chat_toggle_chat_info" = "Toggle chat info";
 "qll_chat_translate" = "Translate";
 "qll_chat_translate_selected_text" = "Translate Selected Text";
 "qll_chat_try_loading_more_search_results" = "Try loading more search results again";

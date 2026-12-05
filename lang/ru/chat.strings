@@ -482,7 +482,6 @@
 "qll_chat_this_message_is_unavailable" = "Это сообщение недоступно.";
 "qll_chat_this_topic_is_closed_new" = "Эта тема закрыта — новые сообщения отключены.";
 "qll_chat_this_user" = "этот пользователь";
-"qll_chat_toggle_chat_info" = "Показать или скрыть информацию о чате";
 "qll_chat_translate" = "Перевести";
 "qll_chat_translate_selected_text" = "Перевести выделенный текст";
 "qll_chat_try_loading_more_search_results" = "Попробуйте ещё раз загрузить дополнительные результаты поиска";

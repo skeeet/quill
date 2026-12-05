@@ -254,6 +254,21 @@ impl QuillApp {
         cx.notify();
     }
 
+    /// Close the conversation inspector and return to its disclosure.
+    pub(super) fn dismiss_header_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_info_panel(cx);
+        let has_disclosure = self.session().is_some_and(|session| {
+            session.open_chat_id().is_some_and(|chat| {
+                session.thread_for_chat(chat).is_none() && session.chat_info_target(chat).is_some()
+            })
+        });
+        if has_disclosure {
+            window.focus(&self.history.chat_info_trigger, cx);
+        } else {
+            self.focus_opened_chat(window, cx);
+        }
+    }
+
     pub(super) fn close_info_panel(&mut self, cx: &mut Context<Self>) {
         if let Some(live) = self.live.as_mut() {
             live.driver.set_info_panel(None);

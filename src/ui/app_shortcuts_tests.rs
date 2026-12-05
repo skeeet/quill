@@ -34,13 +34,21 @@ fn frames(vcx: &mut VisualTestContext) {
 
 /// The main window over the chat-list fixture, focused as `main.rs` does.
 fn new_app(cx: &mut TestAppContext, layout: LayoutStyle) -> (Entity<QuillApp>, VisualTestContext) {
+    new_app_with_fixture(cx, layout, "ready-chats")
+}
+
+fn new_app_with_fixture(
+    cx: &mut TestAppContext,
+    layout: LayoutStyle,
+    fixture: &'static str,
+) -> (Entity<QuillApp>, VisualTestContext) {
     quill::settings::use_isolated_app_root(quill::scratch::process_dir("quill-app-shortcuts"));
     cx.update(gpui_kit::init);
     cx.update(bind_keys);
     crate::ui::interface_zoom::set_initial_zoom(1.);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot_in = slot.clone();
-    let demo = ScreenshotDemo::named("ready-chats");
+    let demo = ScreenshotDemo::named(fixture);
     let handle = cx.open_window(size(px(1200.), px(800.)), move |window, cx| {
         let view = cx.new(|cx| QuillApp::new_with_demo(window, cx, None, Some(demo)));
         *slot_in.borrow_mut() = Some(view.clone());
@@ -180,4 +188,123 @@ fn settings_over_the_composer_takes_the_keyboard(cx: &mut TestAppContext) {
             .is_focused(window)
     });
     assert!(composer_focused);
+}
+
+#[gpui_kit::test]
+fn conversation_header_exposes_one_primary_info_disclosure(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-header-info-disclosure");
+    for (fixture, profile_entry) in [
+        ("ready-info-group", "View group info"),
+        ("ready-chats", "View profile"),
+    ] {
+        let (app, mut vcx) = new_app_with_fixture(cx, LayoutStyle::Classic, fixture);
+        app.update(&mut vcx, |app, cx| app.close_info_panel(cx));
+        frames(&mut vcx);
+        let chat = app.read_with(&vcx, |app, _| app.open_chat_id());
+        let info = app.read_with(&vcx, |app, _| {
+            chat.and_then(|chat| app.session()?.chat_info_target(chat))
+        });
+        assert!(info.is_some(), "{fixture} has an inspector");
+        let click = |vcx: &mut VisualTestContext, id: &'static str| {
+            vcx.update(|window, cx| window.click(id, cx));
+            frames(vcx);
+        };
+
+        click(&mut vcx, "chat-more-menu");
+        let entries = vcx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.visible() && node.role() == Some(gpui_kit::Role::MenuItem))
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        });
+        assert!(!entries.is_empty(), "the More menu opened in {fixture}");
+        assert!(
+            !entries.iter().any(|label| label == profile_entry),
+            "the More menu repeats the visible Info button in {fixture}"
+        );
+        let outside = vcx.update(|window, _| {
+            let size = window.viewport_size();
+            point(size.width - px(8.), size.height - px(14.))
+        });
+        vcx.simulate_click(outside, Modifiers::none());
+        frames(&mut vcx);
+        assert_eq!(app.read_with(&vcx, |app, _| app.open_chat_id()), chat);
+
+        assert!(vcx.update(|window, _| {
+            let info = window.find("chat-info-toggle");
+            info.label() == Some("Show info") && info.expanded() == Some(false)
+        }));
+        let windows = vcx.windows();
+        click(&mut vcx, "chat-info-toggle");
+        assert_eq!(app.read_with(&vcx, |app, _| app.shown_info_target()), info);
+        assert!(vcx.update(|window, _| {
+            let info = window.find("chat-info-toggle");
+            info.label() == Some("Hide info") && info.expanded() == Some(true)
+        }));
+        vcx.update(|window, cx| window.press("escape", cx));
+        frames(&mut vcx);
+        assert!(!app.read_with(&vcx, |app, _| app.info_panel_open()));
+        assert_eq!(
+            vcx.update(|window, _| window.find("chat-info-toggle").focused()),
+            Some(true)
+        );
+        assert_eq!(app.read_with(&vcx, |app, _| app.open_chat_id()), chat);
+        assert_eq!(vcx.windows(), windows);
+        click(&mut vcx, "conversation-identity");
+        assert!(app.read_with(&vcx, |app, _| app.info_panel_open()));
+        click(&mut vcx, "chat-info-toggle");
+
+        vcx.simulate_resize(size(px(540.), px(640.)));
+        frames(&mut vcx);
+        vcx.update(|window, _| {
+            let find = window.find("chat-find");
+            let info = window.find("chat-info-toggle");
+            let more = window.find("chat-more-menu");
+            assert!(
+                find.visible() && info.visible() && more.visible(),
+                "{fixture}"
+            );
+            assert!(find.bounds().right() <= info.bounds().left());
+            assert!(info.bounds().right() <= more.bounds().left());
+            for id in ["chat-call", "chat-voice-chat"] {
+                if let Some(call) = window.try_find(id) {
+                    assert!(call.visible() && call.label().is_some());
+                    assert!(find.bounds().right() <= call.bounds().left());
+                    assert!(call.bounds().right() <= info.bounds().left());
+                }
+            }
+        });
+
+        let before = vcx.windows();
+        app.update_in(&mut vcx, |app, window, cx| {
+            if let Some(chat) = chat {
+                app.open_chat_window_at(chat, None, window, cx);
+            }
+        });
+        vcx.run_until_parked();
+        let separate = vcx
+            .windows()
+            .into_iter()
+            .find(|window| !before.contains(window));
+        assert!(separate.is_some(), "the chat has a separate window");
+        if let Some(separate) = separate {
+            let mut other = VisualTestContext::from_window(separate, cx);
+            frames(&mut other);
+            assert!(other.update(|window, _| window.try_find("chat-info-toggle").is_none()));
+            click(&mut other, "chat-more-menu");
+            assert!(
+                other.update(|window, _| {
+                    gpui_base::test_support::snapshots(window)
+                        .into_iter()
+                        .any(|node| {
+                            node.visible()
+                                && node.role() == Some(gpui_kit::Role::MenuItem)
+                                && node.label() == Some(profile_entry)
+                        })
+                }),
+                "More offers the inspector when the toolbar has no Info button"
+            );
+        }
+    }
 }

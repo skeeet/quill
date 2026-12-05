@@ -100,6 +100,7 @@ impl QuillApp {
                         this.open_info_panel_target(target, window, cx);
                     }))
             })
+            .test_support()
             .into_any_element()
     }
 
@@ -140,14 +141,14 @@ impl QuillApp {
             .when(view_in_chat, |this| {
                 this.child(thread_view_in_chat_button(cx))
             })
-            .when_some(call_user, |this, user_id| {
-                this.child(chat_call_button(user_id, cx))
-            })
             .child(chat_find_button(
                 chat_search_open,
                 &self.history.chat_find_trigger,
                 cx,
             ))
+            .when_some(call_user, |this, user_id| {
+                this.child(chat_call_button(user_id, cx))
+            })
             .when(voice_ok, |this| {
                 this.child(self.chat_voice_chat_button(chat_id, call, cx))
             })
@@ -157,9 +158,14 @@ impl QuillApp {
                 let open = self
                     .session()
                     .is_some_and(|s| s.users_state.open_info_panel == Some(target));
-                this.child(chat_info_toggle(target, open, cx))
+                this.child(chat_info_toggle(
+                    target,
+                    open,
+                    &self.history.chat_info_trigger,
+                    cx,
+                ))
             })
-            .children(self.header_menu(cx))
+            .children(self.header_menu(info_target, cx))
             .into_any_element()
     }
 }
@@ -246,20 +252,28 @@ fn chat_find_button(open: bool, focus: &FocusHandle, cx: &mut Context<QuillApp>)
 }
 
 #[inline(never)]
-fn chat_info_toggle(target: InfoPanelTarget, open: bool, cx: &mut Context<QuillApp>) -> AnyElement {
+fn chat_info_toggle(
+    target: InfoPanelTarget,
+    open: bool,
+    focus: &FocusHandle,
+    cx: &mut Context<QuillApp>,
+) -> AnyElement {
+    let label = if open {
+        tr(keys::Q_CHAT_HIDE_INFO)
+    } else {
+        tr(keys::Q_CHAT_SHOW_INFO)
+    };
     Button::new("chat-info-toggle")
         .icon(IconName::PanelRight)
         .ghost()
         .selected(open)
-        .tooltip(if open {
-            tr(keys::Q_CHAT_HIDE_INFO)
-        } else {
-            tr(keys::Q_CHAT_SHOW_INFO)
-        })
-        .accessibility_label(tr(keys::Q_CHAT_TOGGLE_CHAT_INFO))
+        .aria_expanded(open)
+        .track_focus(focus)
+        .tooltip(label)
+        .accessibility_label(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             if open {
-                this.close_info_panel(cx);
+                this.dismiss_header_info(window, cx);
             } else {
                 this.open_info_panel_target(target, window, cx);
             }

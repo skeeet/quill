@@ -12,10 +12,12 @@
 
 **Depends on** — DS-01 and CONV-03; coordinate the fallback with CONV-04. **Code** — [conversation header](../../../src/ui/conversation/header_view.rs) and [window title bar](../../../src/ui/main_title_bar.rs).
 
-- [ ] Add `conversation_header_exposes_one_primary_info_disclosure` in an adjacent headless test module. In a group chat, check Info opens/closes the matching inspector, has a stateful accessible name, and preserves the open conversation. At a narrow width assert every necessary command has a visible or overflow route, with a named trigger and no overlapping bounds.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill conversation_header_exposes_one_primary_info_disclosure`. Record which entry points open the same inspector and which open a distinct view before consolidating them.
-- [ ] Use the existing Info toggle as the primary inspector control. Retain title-click as a shortcut where it serves the same disclosure. Route a duplicate menu action to the fallback when the toolbar control cannot be shown. Keep chat identity and navigation together at leading edge, and Find in chat, call if applicable, Info, and More in a consistent trailing action group. Preserve permissions and call state naming.
-- [ ] Re-run the focused case and `app_shortcuts_tests`. Use a synthetic group and private chat to verify scope, Escape behavior, visible focus, and accessible names. Confirm no call starts through the Info or search paths.
+- [x] Add `conversation_header_exposes_one_primary_info_disclosure` in an adjacent headless test module. In a group chat, check Info opens/closes the matching inspector, has a stateful accessible name, and preserves the open conversation. At a narrow width assert every necessary command has a visible or overflow route, with a named trigger and no overlapping bounds.
+- [x] Run `cargo test --features demo-capture --locked --bin quill conversation_header_exposes_one_primary_info_disclosure`. Record which entry points open the same inspector and which open a distinct view before consolidating them.
+- [x] Use the existing Info toggle as the primary inspector control. Retain title-click as a shortcut where it serves the same disclosure. Route a duplicate menu action to the fallback when the toolbar control cannot be shown. Keep chat identity and navigation together at leading edge, and Find in chat, call if applicable, Info, and More in a consistent trailing action group. Preserve permissions and call state naming.
+- [x] Re-run the focused case and `app_shortcuts_tests`. Use a synthetic group and private chat to verify scope, Escape behavior, visible focus, and accessible names. Confirm no call starts through the Info or search paths.
+
+**Result** — More offered the same Group Info inspector as the toolbar. The header keeps Find, applicable call actions, Info, and More in that order. Info announces Show or Hide and its expanded state. The title still opens the inspector, and More keeps the equivalent action in a separate chat window where the toolbar omits Info. Headless group and private fixtures verified the inspector, Escape focus return, an unchanged conversation, and non-overlapping actions at 540 points. All 20 shortcut and Escape checks passed.
 
 ### SHELL-02 · Fit Group Info actions at real panel widths · P2
 
@@ -30,8 +32,8 @@
 
 **Depends on** — DS-01 and SHELL-01's choice of primary controls. **Code** — [chat menu assembly](../../../src/ui/message_actions/close_chat_preview.rs), [submenu behavior](../../../src/ui/message_actions/chat_menu_submenus.rs), [menu shell](../../../src/ui/message_actions/top_person_menu.rs). Extend [context_menu_focus_tests.rs](../../../src/ui/context_menu_focus_tests.rs).
 
-- [ ] Add `chat_actions_menu_is_grouped_and_preserves_keyboard_order`. Open a group menu with notifications, poll, archive, report and export. Assert section boundaries and action order, Down skips separators, Escape restores focus, and permission-gated entries are correct for admin/member and secret-chat fixtures.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill chat_actions_menu_is_grouped`. Confirm the failure is the flat or inconsistent presentation.
+- [ ] Add `chat_actions_menu_is_grouped_and_preserves_keyboard_order`. Open a group menu with notifications, poll, archive, report and export. Assert section boundaries and action order, Down skips separators, Escape restores the More button and keeps the chat open, and permission-gated entries are correct for admin/member and secret-chat fixtures.
+- [ ] Run `cargo test --features demo-capture --locked --bin quill chat_actions_menu_is_grouped`. Confirm the failure is the flat or inconsistent presentation. In the header menu, also reproduce the Escape event reaching the conversation shortcut while More is open.
 - [ ] Put common chat/content actions first, organization and window actions next, and management/reporting last. Separate groups with existing menu primitives. Keep actions and shortcuts wired to their existing targets. Use an ellipsis for commands that require additional input. Keep existing confirmation paths for destructive actions.
 - [ ] Re-run the focused case, `context_menu_focus_tests` and `menu_targets_tests`. Check mouse, arrow and Escape behavior with a clipped menu label and when the active chat disappears.
 

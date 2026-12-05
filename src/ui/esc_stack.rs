@@ -385,7 +385,7 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
             && app
                 .session()
                 .is_some_and(|session| session.users_state.open_info_panel.is_some()),
-        |app, _, cx| app.close_info_panel(cx)
+        |app, window, cx| app.dismiss_header_info(window, cx)
     ),
 ];
 

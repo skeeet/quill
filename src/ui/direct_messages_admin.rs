@@ -68,14 +68,18 @@ impl QuillApp {
     /// The header's menu: an open person's chat has only its own actions,
     /// and only while messages cost Stars (tdesktop `hasMenu` for
     /// `Section::SavedSublist`); everywhere else the chat menu.
-    pub(super) fn header_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn header_menu(
+        &self,
+        toolbar_info: Option<InfoPanelTarget>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let open = self.session().and_then(|s| {
             let chat_id = s.open_chat_id()?;
             Some((chat_id, s.open_direct_topic(chat_id)?))
         });
         match open {
             Some((chat_id, topic_id)) => self.direct_topic_menu(chat_id, topic_id, cx),
-            None => Some(self.chat_navigation_menu(cx)),
+            None => Some(self.chat_navigation_menu(toolbar_info, cx)),
         }
     }
 

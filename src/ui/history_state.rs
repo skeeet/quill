@@ -217,6 +217,7 @@ pub(crate) struct HistoryUi {
     pub(super) pinned_list_trigger: FocusHandle,
     pub(super) pinned_actions_trigger: FocusHandle,
     pub(super) chat_find_trigger: FocusHandle,
+    pub(super) chat_info_trigger: FocusHandle,
     /// The active search's return target when opened from the header.
     pub(super) chat_search_from_header: Option<AccountChat>,
     /// Middle-click autoscroll over the history (`autoscroll_ui`).
@@ -340,6 +341,7 @@ impl HistoryUi {
             pinned_list_trigger: cx.focus_handle(),
             pinned_actions_trigger: cx.focus_handle(),
             chat_find_trigger: cx.focus_handle(),
+            chat_info_trigger: cx.focus_handle(),
             chat_search_from_header: None,
             autoscroll: Default::default(),
             stream_reveal: Default::default(),

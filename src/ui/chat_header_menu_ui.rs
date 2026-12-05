@@ -17,7 +17,11 @@ use quill::telegram::envelope::ChatKind;
 use quill::ton_wallet::WalletSurface;
 
 impl QuillApp {
-    pub(super) fn chat_navigation_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn chat_navigation_menu(
+        &self,
+        toolbar_info: Option<InfoPanelTarget>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let session = self.session();
         let chat = session.and_then(|s| s.open_chat_id().and_then(|id| s.chats.get(&id.0)));
         let muted = chat.is_some_and(|c| c.is_muted());
@@ -83,7 +87,8 @@ impl QuillApp {
             _ => false,
         });
         let private_user = chat_id.and_then(|id| session?.private_chat_user_id(id));
-        let entries = chat
+        let menu_info = chat_id.and_then(|chat_id| session?.chat_info_target(chat_id));
+        let mut entries = chat
             .map(|c| {
                 header_entries(&HeaderFacts {
                     kind: &c.kind,
@@ -123,6 +128,9 @@ impl QuillApp {
                 })
             })
             .unwrap_or_default();
+        if toolbar_info.is_some() && toolbar_info == menu_info {
+            entries.retain(|entry| !matches!(entry, HeaderEntry::ViewProfile(_)));
+        }
         let anchor = self.header_menu_anchor();
         let icons = entries
             .iter()
