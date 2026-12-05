@@ -34,10 +34,12 @@
 
 **Depends on** — DS-01. **Code** — [chat row renderer](../../../src/ui/chat_row/mod.rs), [row ink](../../../src/ui/chat_row/row_ink.rs), [row badges](../../../src/ui/chat_row/row_badges.rs), and [density metrics](../../../src/density.rs). Use the appearance density and row ink test modules.
 
-- [ ] Add `dense_chat_rows_reserve_title_and_metadata_lanes` to [density_tests.rs](../../../src/ui/appearance/density_tests.rs). Use long Latin/Cyrillic titles, type and mute icons, status emoji, sent/read marks, a large unread count, and media previews. Check title alignment and title lane width, aligned trailing metadata, no bounds overlap, and stable row height in Standard and Compact. Cover at least one reduced sidebar width.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill dense_chat_rows_reserve_title_and_metadata_lanes`. Record the first geometry that fails.
-- [ ] Give the title a shared leading alignment and first claim on remaining width. Align time and counts in a stable trailing lane. Keep secondary icons in compact slots and preserve their meanings through row accessible names, tooltips, or existing context actions when space is constrained. Use existing row and variable-height measurement paths. Keep main title and preview styles distinct across densities.
-- [ ] Add assertions for independent selected, hover, focused, muted, and unread treatments through the existing row roles. Run the focused case, `ui::appearance::density::tests`, `row_ink`, and the dense demo fixture from QA-03.
+- [x] Add `dense_chat_rows_reserve_title_and_metadata_lanes` to [density_tests.rs](../../../src/ui/appearance/density_tests.rs). Use long Latin/Cyrillic titles, type and mute icons, status emoji, sent/read marks, a large unread count, and media previews. Check title alignment and title lane width, aligned trailing metadata, no bounds overlap, and stable row height in Standard and Compact. Cover at least one reduced sidebar width.
+- [x] Run `cargo test --features demo-capture --locked --bin quill dense_chat_rows_reserve_title_and_metadata_lanes`. Record the first geometry that fails.
+- [x] Give the title a shared leading alignment and first claim on remaining width. Align time and counts in a stable trailing lane. Keep secondary icons in compact slots and preserve their meanings through row accessible names, tooltips, or existing context actions when space is constrained. Use existing row and variable-height measurement paths. Keep main title and preview styles distinct across densities.
+- [x] Add assertions for independent selected, hover, focused, muted, and unread treatments through the existing row roles. Run the focused case, `ui::appearance::density::tests`, `row_ink`, and the headless dense-row fixture. Verify the composed workspace under QA-03.
+
+**Result** — The baseline shifted a channel title 18 logical points beyond a private chat title. Titles now align and type, mute and routine receipt marks sit with preview metadata. The dense fixture verifies title space, trailing alignment and stable height at 240 and 300 logical points in Classic and Floating, both Standard and Compact. All 31 targeted tests passed.
 
 ### NAV-04 · Give Archive a clear navigation role · P1
 

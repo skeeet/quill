@@ -248,3 +248,117 @@ fn the_header_fit_reckons_with_the_sizes_the_kit_draws(cx: &mut TestAppContext) 
         assert_eq!(menu.left(), list.left(), "{density:?}");
     }
 }
+
+#[gpui_kit::test]
+fn dense_chat_rows_reserve_title_and_metadata_lanes(cx: &mut TestAppContext) {
+    use quill::diagnostics::{DiagnosticSink, MemorySink};
+    use quill::layout_style::LayoutStyle;
+    use quill::telegram::envelope::ChatKind;
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    let _prefs = own_appearance_prefs("quill-density-row-lanes");
+    let (app, mut vcx) = new_app(cx, 800.);
+    app.update(&mut vcx, |app, cx| {
+        if let Some(session) = app.demo_session.as_mut() {
+            let sink: Arc<dyn DiagnosticSink> = Arc::new(MemorySink::new());
+            let seq = AtomicU64::new(session.last_seq);
+            let update = r#"{"@type":"updateUser","user":{"id":11,"first_name":"Ada","type":{"@type":"userTypeRegular"},"is_premium":true,"emoji_status":{"@type":"emojiStatus","type":{"@type":"emojiStatusTypeCustomEmoji","custom_emoji_id":"777"},"expiration_date":0}}}"#;
+            if let Some(update) = quill::telegram::client::copy_and_parse(update, &seq, &sink) {
+                session.apply(update);
+            }
+            if let Some(chat) = session.chats.get_mut(&11) {
+                chat.title = "North Pier Operations and Dispatch Coordination".into();
+                if let Some(last) = chat.last.as_mut() {
+                    last.message.is_outgoing = true;
+                    chat.last_read_outbox_message_id = last.message.id;
+                    last.style.icon = Some("📷");
+                    last.text = "Photo from the operations meeting".into();
+                }
+            }
+            if let Some(chat) = session.chats.get_mut(&12) {
+                chat.title = "Ремонт и обслуживание оборудования склада".into();
+                chat.kind = ChatKind::Supergroup {
+                    supergroup_id: 12,
+                    is_channel: true,
+                };
+                chat.unread_count = 31_000;
+                chat.notification_settings.use_default_mute_for = false;
+                chat.notification_settings.mute_for = 3600;
+            }
+        }
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+
+    for (layout, width) in [
+        (LayoutStyle::Classic, 300.),
+        (LayoutStyle::Classic, 240.),
+        (LayoutStyle::Floating, 300.),
+        (LayoutStyle::Floating, 240.),
+    ] {
+        app.update(&mut vcx, |app, cx| {
+            app.frame.sidebar_width = px(width);
+            app.set_appearance(cx, |appearance| appearance.layout = layout);
+        });
+        for density in [Density::Standard, Density::Compact] {
+            set_density(&app, &mut vcx, density);
+            let context = (layout, width, density);
+            vcx.update(|window, _| {
+                assert_eq!(
+                    window.find(chat_row(11)).selected(),
+                    Some(true),
+                    "{context:?}"
+                );
+                let muted_channel = window.find(chat_row(12));
+                assert_eq!(muted_channel.selected(), Some(false), "{context:?}");
+                assert_eq!(
+                    muted_channel.description(),
+                    Some("Channel · Muted"),
+                    "{context:?}"
+                );
+            });
+            let title_a = bounds(&mut vcx, ("chat-row-title", 11u64));
+            let title_b = bounds(&mut vcx, ("chat-row-title", 12u64));
+            assert_eq!(title_a.left(), title_b.left(), "{context:?}");
+            let stamp_a = bounds(&mut vcx, ("chat-row-stamp", 11u64));
+            let stamp_b = bounds(&mut vcx, ("chat-row-stamp", 12u64));
+            let preview = bounds(&mut vcx, ("chat-row-preview", 12u64));
+            let badge = bounds(&mut vcx, ("unread-pill", 12u64));
+            assert_eq!(stamp_a.right(), stamp_b.right(), "{context:?}");
+            assert_eq!(stamp_b.right(), badge.right(), "{context:?}");
+            assert!(preview.right() <= badge.left(), "{context:?}");
+            for (chat, title, stamp) in [(11, title_a, stamp_a), (12, title_b, stamp_b)] {
+                assert!(title.size.width >= px(64.), "{context:?}: {title:?}");
+                assert!(title.right() <= stamp.left(), "{context:?}");
+                let row = bounds(&mut vcx, chat_row(chat));
+                assert_eq!(row.size.height, declared(&app, &mut vcx, chat));
+                assert!(stamp.right() <= row.right());
+            }
+        }
+    }
+
+    app.update_in(&mut vcx, |app, window, cx| {
+        window.focus(&app.focus_sidebar, cx)
+    });
+    frames(&mut vcx);
+    vcx.simulate_keystrokes("home");
+    frames(&mut vcx);
+    vcx.simulate_keystrokes("down");
+    frames(&mut vcx);
+    let keyboard_target = |vcx: &VisualTestContext| {
+        app.read_with(vcx, |app, _| {
+            app.chat_list
+                .keys
+                .list_highlighted(ListRow::Chat(ChatId(12)))
+        })
+    };
+    assert!(keyboard_target(&vcx));
+    vcx.update(|window, _| {
+        assert_eq!(window.find(chat_row(11)).selected(), Some(true));
+        assert_eq!(window.find(chat_row(12)).selected(), Some(false));
+    });
+    let other = bounds(&mut vcx, chat_row(12));
+    vcx.simulate_mouse_move(other.center(), None, gpui_kit::Modifiers::none());
+    frames(&mut vcx);
+    assert!(!keyboard_target(&vcx));
+}

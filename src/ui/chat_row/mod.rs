@@ -357,10 +357,24 @@ pub(super) fn session_chat_row(
         ),
     };
     let muted_fg = ink.secondary;
+    let peer_glyphs = row_badges::peer_glyphs(chat, kind_icon, muted_fg);
+    let peer_description = peer_glyphs
+        .iter()
+        .flatten()
+        .map(|glyph| glyph.label)
+        .collect::<Vec<_>>()
+        .join(" · ");
     let stamp = match promotion.as_ref() {
         Some(badge) => Some((RowStatusIcon::None, badge.label.clone())),
         None => row_stamp(chat),
     };
+    // Routine delivery receipts share the preview's metadata lane. Keep
+    // sending and failed marks by the time, where they stand out.
+    let receipt = stamp.as_ref().and_then(|(status, _)| match status {
+        RowStatusIcon::Sent => Some(IconName::Check),
+        RowStatusIcon::Read => Some(IconName::CheckCheck),
+        _ => None,
+    });
     let title: String = if saved {
         tr(keys::SAVED_MESSAGES).to_string()
     } else {
@@ -483,6 +497,7 @@ pub(super) fn session_chat_row(
         .px(px(m.row_inset))
         .role(Role::Button)
         .aria_label(row_label)
+        .when(!peer_description.is_empty(), |row| row.aria_description(peer_description))
         // kit Phase 3: fixed height (`chat_row_height`) — the `VirtualList`
         // positions rows from declared sizes, so the row enforces the same
         // height and centers its content. Title and preview truncate to one
@@ -627,24 +642,10 @@ pub(super) fn session_chat_row(
                                         .gap_1()
                                         .min_w_0()
                                         .flex_1()
-                                        // Phase B1: lock for secret chats (E2E).
-                                        .when(
-                                            matches!(chat.kind, ChatKind::Secret { .. }),
-                                            |this| {
-                                                this.child(row_glyph(
-                                                    IconName::Lock,
-                                                    success().into(),
-                                                ))
-                                            },
-                                        )
-                                        .when_some(kind_icon, |this, icon| {
-                                            this.child(row_glyph(icon, muted_fg))
-                                        })
-                                        .when_some(verify_icon, |this, path| {
-                                            this.child(super::bot_verify_icon::bot_verify_icon(path))
-                                        })
                                         .child(
                                             div()
+                                                .id(("chat-row-title", id.0 as u64))
+                                                .test_support()
                                                 .font_semibold()
                                                 .min_w_0()
                                                 .truncate()
@@ -656,17 +657,14 @@ pub(super) fn session_chat_row(
                                                         }),
                                                 ),
                                         )
+                                        .when_some(verify_icon, |this, path| {
+                                            this.child(super::bot_verify_icon::bot_verify_icon(path))
+                                        })
                                         .when_some(title_badge, |this, badge| {
                                             this.child(title_badge_element(
                                                 badge,
                                                 badge_emoji,
                                                 cx,
-                                            ))
-                                        })
-                                        .when(chat.is_muted(), |this| {
-                                            this.child(row_glyph(
-                                                IconName::BellOff,
-                                                muted_fg,
                                             ))
                                         })
                                         .when(chat.is_forum_chat(), |this| {
@@ -676,15 +674,18 @@ pub(super) fn session_chat_row(
                                 .when_some(stamp, |this, (status, stamp)| {
                                     this.child(
                                         div()
+                                            .id(("chat-row-stamp", id.0 as u64))
+                                            .test_support()
                                             .flex()
                                             .flex_none()
                                             .items_center()
                                             .gap_0p5()
                                             .text_xs()
                                             .text_color(muted_fg)
-                                            .when(status != RowStatusIcon::None, |this| {
-                                                this.child(row_status_mark(status, cx))
-                                            })
+                                            .when(
+                                                matches!(status, RowStatusIcon::Sending | RowStatusIcon::Failed),
+                                                |this| this.child(row_status_mark(status, cx)),
+                                            )
                                             .child(stamp),
                                     )
                                 }),
@@ -721,13 +722,16 @@ pub(super) fn session_chat_row(
                             div()
                                 .flex()
                                 .items_center()
+                                .justify_between()
                                 .gap_2()
                                 .child({
                                     let message = div()
+                                        .id(("chat-row-preview", id.0 as u64))
+                                        .test_support()
                                         .when(jump.is_none(), |this| this.flex_1())
                                         .min_w_0()
                                         .flex()
-                                        .min_w_0()
+                                        .overflow_hidden()
                                         .items_center()
                                         .when_some(
                                             draft.filter(|_| activity.is_none()),
@@ -743,7 +747,9 @@ pub(super) fn session_chat_row(
                                             |this, sender| {
                                                 this.child(
                                                     div()
-                                                        .flex_none()
+                                                        .min_w_0()
+                                                        .max_w(relative(0.5))
+                                                        .truncate()
                                                         .text_xs()
                                                         .text_color(ink.sender)
                                                         // Drawn on its own, so a Hebrew name keeps its colon
@@ -831,7 +837,9 @@ pub(super) fn session_chat_row(
                                         None => message.into_any_element(),
                                     }
                                 })
-                                .children(plain_badges),
+                                .child(row_badges::trailing_preview_metadata(
+                                    peer_glyphs, receipt, muted_fg, plain_badges,
+                                )),
                         ),
                 ),
         )

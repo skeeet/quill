@@ -41,7 +41,7 @@ pub(in crate::ui) struct ChatRowInput<'a> {
     pub(in crate::ui) title_badge: Option<TitleBadge>,
     /// Still image for a Premium emoji status, once downloaded.
     pub(in crate::ui) badge_emoji: Option<crate::ui::status_emoji::StatusGlyph>,
-    /// The verifying bot's icon before the title, once downloaded.
+    /// The verifying bot's icon beside the title, once downloaded.
     pub(in crate::ui) verify_icon: Option<std::path::PathBuf>,
     /// Slice chatlist-list-style: preview line count, media icons, and
     /// formatted preview (Settings → Appearance → Chat list rows), and the
@@ -55,7 +55,7 @@ pub(in crate::ui) struct ChatRowInput<'a> {
     pub(in crate::ui) preview_sender: Option<String>,
     /// Images for custom emoji in the preview.
     pub(in crate::ui) preview_emoji: super::sticker_player::PreviewEmoji,
-    /// Telegram Desktop marks groups, channels and bots before the title.
+    /// Type mark for groups, channels, and bots in the preview metadata.
     pub(in crate::ui) kind_icon: Option<IconName>,
     /// A forum row (`displayAsForum`): its topics fill the second line, the
     /// last message the third.
