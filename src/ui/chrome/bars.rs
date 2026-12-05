@@ -103,16 +103,17 @@ impl QuillApp {
         }
     }
 
-    /// The pinned bar, the header card's last row: in Floating its stripe
-    /// starts where the card's hairline does, and it keeps clear of the
-    /// card's round lower corners. As it is in Classic.
-    pub(in crate::ui) fn pinned_bar_frame<E: Styled>(&self, this: E) -> E {
+    /// Keep the one-line bar at the same height used by the initial history
+    /// inset estimate. Floating takes the material of its parent card.
+    pub(in crate::ui) fn pinned_bar_frame<E: Styled>(&self, this: E, cx: &App) -> E {
         let m = self.density();
+        let bar = this
+            .h(px(m.pinned_bar))
+            .flex_none()
+            .px(px(m.header_inset_x));
         match self.look() {
-            Look::Lines => this,
-            Look::Cards => this
-                .pl(px(m.header_inset_x))
-                .pb(px(m.pinned_inset_y + PINNED_CARD_FOOT)),
+            Look::Lines => line(bar.bg(cx.theme().background), BarLine::Under, cx.theme()),
+            Look::Cards => bar.pb(px(PINNED_CARD_FOOT)),
         }
     }
 

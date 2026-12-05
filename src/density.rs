@@ -93,14 +93,7 @@ pub struct DensityMetrics {
     /// The conversation header's top and bottom padding.
     pub header_inset_y: f32,
 
-    /// The pinned bar's top and bottom padding.
-    pub pinned_inset_y: f32,
-    /// The pinned bar's title and preview block.
-    pub pinned_lines: f32,
-    /// Line height in that block.
-    pub pinned_line_height: Option<f32>,
-    /// The pinned bar's height until it was laid out once: the lines, the
-    /// padding and the bottom border.
+    /// The one-line pinned bar, including its padding and chrome.
     pub pinned_bar: f32,
 
     /// The composer's (and the bar in its place) top and bottom padding.
@@ -142,10 +135,7 @@ pub const STANDARD: DensityMetrics = DensityMetrics {
     line_height: None,
     header_inset_x: 16.,
     header_inset_y: 8.,
-    pinned_inset_y: 6.,
-    pinned_lines: 34.,
-    pinned_line_height: None,
-    pinned_bar: 48.,
+    pinned_bar: 36.,
     composer_inset_y: 12.,
     composer_gap: 8.,
     composer_field_min_h: None,
@@ -187,10 +177,7 @@ pub const COMPACT: DensityMetrics = DensityMetrics {
     line_height: Some(18.),
     header_inset_x: 12.,
     header_inset_y: 4.,
-    pinned_inset_y: 2.,
-    pinned_lines: 32.,
-    pinned_line_height: Some(16.),
-    pinned_bar: 37.,
+    pinned_bar: 32.,
     composer_inset_y: 4.,
     composer_gap: 4.,
     composer_field_min_h: Some(32.),
@@ -219,9 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn the_pinned_bar_guess_covers_its_lines_padding_and_border() {
+    fn the_pinned_bar_fits_the_trailing_small_control() {
         for m in [&STANDARD, &STANDARD_WEBK, &COMPACT] {
-            assert!(m.pinned_bar >= m.pinned_lines + 2. * m.pinned_inset_y + 1.);
+            assert!(m.pinned_bar >= 24. + 2. * 4.);
         }
     }
 }

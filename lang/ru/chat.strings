@@ -315,6 +315,7 @@
 "qll_chat_pick_a_topic_from_the" = "Выберите тему из списка, чтобы читать и писать в ней.";
 "qll_chat_pinned_message" = "Закреплённое сообщение #{count_index}";
 "qll_chat_pinned_messages" = "Закреплённые сообщения";
+"qll_chat_pinned_messages_count" = "Закреплённые сообщения ({count})";
 "qll_chat_playing_a_game" = "играет в игру";
 "qll_chat_poll_stats" = "Статистика опроса";
 "qll_chat_polls_are_restricted_here" = "Опросы здесь ограничены";

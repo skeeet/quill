@@ -346,3 +346,106 @@ fn rows_under_the_composer_pill_are_not_seen(cx: &mut TestAppContext) {
         assert!(!seen.contains(&id), "{id} is under the pill yet seen");
     }
 }
+
+#[gpui_kit::test]
+fn pinned_banner_stays_one_line_and_jumps_clear_of_header(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    use quill::ids::MessageId;
+
+    const TARGET: MessageId = MessageId(1_010);
+    const PREVIEW: &str = "Dispatch / Расписание ремонтных работ и координация смены — مواعيد العمل والملاحظات — message with a long second thought";
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-compact-pin");
+    for (layout, density, scale, height) in [
+        (LayoutStyle::Classic, Density::Standard, 100, 36.),
+        (LayoutStyle::Classic, Density::Compact, 100, 32.),
+        (LayoutStyle::Floating, Density::Standard, 100, 36.),
+        (LayoutStyle::Floating, Density::Compact, 150, 32.),
+    ] {
+        let (app, mut vcx) = open_in(cx, 1_080, 1_079, layout);
+        app.update(&mut vcx, |app, cx| {
+            app.set_appearance(cx, |a| {
+                a.density = density;
+                a.interface_scale_pct = scale;
+            });
+            app.history.scroller.update(cx, |scroller, cx| {
+                scroller.scroll_to_item(30, cx);
+            });
+        });
+        frames(&mut vcx);
+        let anchor = |vcx: &VisualTestContext| {
+            app.read_with(vcx, |app, cx| {
+                let (ix, _) = app.history.scroller.read(cx).top_anchor()?;
+                app.history.rows.get(ix)?.first_id()
+            })
+        };
+        let before = anchor(&vcx);
+        assert!(before.is_some());
+        let update = serde_json::json!({
+            "@type": "updateMessageContent",
+            "chat_id": A.0,
+            "message_id": TARGET.0,
+            "new_content": {
+                "@type": "messageText",
+                "text": { "@type": "formattedText", "text": PREVIEW, "entities": [] }
+            }
+        });
+        apply(&app, &mut vcx, &update.to_string());
+        let pin = |vcx: &mut VisualTestContext, id: i64| {
+            let update = serde_json::json!({
+                "@type": "updateMessageIsPinned",
+                "chat_id": A.0,
+                "message_id": id,
+                "is_pinned": true
+            });
+            apply(&app, vcx, &update.to_string());
+        };
+        pin(&mut vcx, TARGET.0);
+        assert_eq!(anchor(&vcx), before, "{layout:?} {density:?} at {scale}%");
+        let check_banner = |vcx: &mut VisualTestContext, trailing| {
+            vcx.update(|window, _| {
+                let bar = window.find("pinned-message-bar").bounds();
+                let preview = window.find("pinned-message-preview");
+                let jump = window.find("pinned-message-jump");
+                let button = window.find(trailing);
+                assert_eq!(
+                    bar.size.height,
+                    px(height),
+                    "{layout:?} {density:?} at {scale}%"
+                );
+                assert!(preview.visible() && jump.visible() && button.visible());
+                assert!(preview.bounds().size.height <= px(24.));
+                assert!(preview.bounds().right() <= button.bounds().left());
+                assert!(
+                    jump.label().is_some_and(|label| label.contains(PREVIEW))
+                        || jump
+                            .description()
+                            .is_some_and(|label| label.contains(PREVIEW))
+                );
+            });
+        };
+        check_banner(&mut vcx, "pinned-bar-close");
+
+        for id in 1_003..TARGET.0 {
+            pin(&mut vcx, id);
+        }
+        assert_eq!(anchor(&vcx), before);
+        check_banner(&mut vcx, "pinned-bar-list");
+        vcx.update(|window, cx| window.click("pinned-bar-list", cx));
+        frames(&mut vcx);
+        assert!(app.read_with(&vcx, |app, _| app.pinned_list_open_for(A)));
+        vcx.update(|window, cx| window.click("pinned-bar-list", cx));
+        frames(&mut vcx);
+        vcx.update(|window, cx| window.click("pinned-message-jump", cx));
+        frames(&mut vcx);
+        app.read_with(&vcx, |app, _| {
+            let view = app.history.viewport.get();
+            let target = app.history.painted_row_center(TARGET);
+            assert!(
+                view.is_some_and(|view| {
+                    target.y >= view.readable.top() && target.y < view.readable.bottom()
+                }),
+                "{layout:?} {density:?} at {scale}%: target {target:?}, viewport {view:?}"
+            );
+        });
+    }
+}

@@ -3,30 +3,27 @@
 use super::*;
 use crate::ui::chrome::bars::BarLine;
 use crate::ui::lean_buttons::ghost_text_button;
+use crate::ui::pressable::PressableDiv;
 use crate::ui::status_note::StatusNote;
 use crate::ui::surface_reveal::{self, PinnedShown};
+use gpui_base::LogicalStyledExt as _;
 use quill::ids::AccountChat;
 use quill::lang::{keys, tr, tr_with, trn};
 
 /// `st::msgReplyBarSkip`: how far the swapped text slides.
 const PINNED_SWAP_SHIFT: f32 = 10.;
 
-/// The bar's title over its one-line preview.
-fn pinned_bar_lines_block(title: String, preview: String, line_height: Option<f32>) -> Div {
+const PINNED_LINE_HEIGHT: f32 = 20.;
+
+fn pinned_preview(preview: &str) -> Div {
     div()
-        .flex()
-        .flex_col()
         .min_w_0()
-        .when_some(line_height, |lines, line| lines.line_height(px(line)))
-        .child(
-            div()
-                .text_xs()
-                .font_medium()
-                .text_color(accent())
-                .child(title),
-        )
-        .child(div().text_sm().truncate().text_color(text_primary()).child(
-            crate::ui::bidi_line::one_line_plain(crate::ui::search_ui::one_line_preview(&preview)),
+        .flex_1()
+        .text_sm()
+        .line_height(px(PINNED_LINE_HEIGHT))
+        .truncate()
+        .child(crate::ui::bidi_line::one_line_plain(
+            crate::ui::search_ui::one_line_preview(preview),
         ))
 }
 
@@ -62,10 +59,8 @@ impl QuillApp {
     }
 
     /// Telegram Desktop's pinned bar: the pinned message at the bar's
-    /// position, titled "Pinned message", "Previous message" or
-    /// "Pinned message #N"; a segment per pinned message on the left. A
-    /// click jumps to it and steps to the next older one. The right
-    /// button unpins (or hides) a lone pin, or lists several.
+    /// position. The preview jumps to it and steps to the next older pin.
+    /// The trailing button unpins or hides a lone pin, or lists several.
     pub(in crate::ui) fn pinned_message_banner(
         &self,
         chat_id: ChatId,
@@ -165,7 +160,11 @@ impl QuillApp {
             index,
             count,
             title,
-            preview: effective_preview(item),
+            preview: Self::message_copyable_text(effective_content(
+                &item.content,
+                item.ephemeral.as_ref(),
+            ))
+            .unwrap_or_else(|| effective_preview(item)),
         })
     }
 
@@ -189,61 +188,31 @@ impl QuillApp {
         let count = shown.count;
         let index = shown.index;
         let message_id = MessageId(shown.message);
-        let (title, preview) = (shown.title.clone(), shown.preview.clone());
         let can_pin = session
             .chats
             .get(&chat_id.0)
             .is_some_and(|chat| chat.can_pin_messages());
-        // Up to four segments, oldest on top; the window follows the
-        // shown message.
-        let shown_segments = count.min(4);
-        let position = count.saturating_sub(1).saturating_sub(index);
-        let start = position
-            .saturating_sub(shown_segments.saturating_sub(1))
-            .min(count.saturating_sub(shown_segments));
-        let segments = (0..shown_segments).map(|segment| {
-            div()
-                .flex_1()
-                .w(px(2.))
-                .rounded_full()
-                .bg(if start + segment == position {
-                    accent()
-                } else {
-                    accent().opacity(0.35)
-                })
-        });
         let right = if count == 1 {
             pinned_bar_close_button(can_pin, chat_id, message_id, newest, cx)
         } else {
-            pinned_bar_list_button(self.pinned_list_open_for(chat_id), chat_id, cx)
+            pinned_bar_list_button(self.pinned_list_open_for(chat_id), chat_id, count, cx)
         };
-        // Stepping to another pinned message swaps the text the way
-        // tdesktop's `MessageBar` does: the old lines slide out towards the
-        // message that was shown, the new ones slide in from the other
-        // side, cross-fading over `defaultMessageBar.duration` (160 ms).
-        let previous = drawn
-            .previous
-            .as_ref()
-            .filter(|_| drawn.swap < 1.)
-            .map(|previous| {
-                let lines = (previous.title.clone(), previous.preview.clone());
-                (lines, previous.index < index)
-            });
-        let m = self.density();
-        let lines_height = px(m.pinned_lines);
-        let lines = |title, preview| pinned_bar_lines_block(title, preview, m.pinned_line_height);
-        let text = match previous {
-            None => lines(title, preview).into_any_element(),
-            Some(((old_title, old_preview), up)) => {
+        let preview = pinned_preview(&shown.preview)
+            .id("pinned-message-preview")
+            .test_support();
+        let text = match drawn.previous.as_ref().filter(|_| drawn.swap < 1.) {
+            None => preview.into_any_element(),
+            Some(previous) => {
                 let swap = drawn.swap;
-                let sign = if up { -1. } else { 1. };
+                let sign = if previous.index < index { -1. } else { 1. };
                 div()
                     .relative()
                     .flex_1()
                     .min_w_0()
-                    .h(lines_height)
+                    .h(px(PINNED_LINE_HEIGHT))
+                    .overflow_hidden()
                     .child(
-                        lines(old_title, old_preview)
+                        pinned_preview(&previous.preview)
                             .absolute()
                             .left_0()
                             .right_0()
@@ -251,7 +220,7 @@ impl QuillApp {
                             .opacity(1. - swap),
                     )
                     .child(
-                        lines(title, preview)
+                        preview
                             .absolute()
                             .left_0()
                             .right_0()
@@ -264,26 +233,32 @@ impl QuillApp {
         Some(
             div()
                 .id("pinned-message-bar")
-                .flex()
+                .test_support()
+                .flex_row_dir(cx)
                 .items_center()
                 .gap_2()
-                .px_3()
-                .py(px(m.pinned_inset_y))
-                .bg(bg_canvas())
-                .map(|this| self.bar_frame(this, BarLine::Under, cx))
-                .map(|this| self.pinned_bar_frame(this))
+                .text_color(cx.theme().foreground)
+                .map(|this| self.pinned_bar_frame(this, cx))
                 .child(
                     div()
                         .id("pinned-message-jump")
-                        .flex()
+                        .flex_row_dir(cx)
+                        .self_stretch()
                         .items_center()
                         .gap_2()
                         .min_w_0()
                         .flex_1()
                         .role(gpui_kit::Role::Button)
-                        .aria_label(tr(keys::Q_CHAT_GO_TO_PINNED_MESSAGE))
+                        .aria_label(format!(
+                            "{} — {}",
+                            tr(keys::Q_CHAT_GO_TO_PINNED_MESSAGE),
+                            shown.preview
+                        ))
+                        .aria_description(shown.title.clone())
                         .tab_index(0)
-                        .cursor_pointer()
+                        .rounded_sm()
+                        .pressable(cx.theme())
+                        .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.jump_to_pinned_message(message_id, cx);
                             if let Some(key) = this.pinned_key(chat_id) {
@@ -294,12 +269,10 @@ impl QuillApp {
                             cx.notify();
                         }))
                         .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .h(lines_height)
-                                .children(segments),
+                            Icon::new(gpui_kit::assets::IconName::Pin)
+                                .size(px(16.))
+                                .flex_none()
+                                .text_color(cx.theme().muted_foreground),
                         )
                         .child(text),
                 )
@@ -518,14 +491,23 @@ fn pinned_bar_close_button(
 }
 
 /// The pinned bar's list toggle when several messages are pinned.
-fn pinned_bar_list_button(open: bool, chat_id: ChatId, cx: &mut Context<QuillApp>) -> AnyElement {
+fn pinned_bar_list_button(
+    open: bool,
+    chat_id: ChatId,
+    count: usize,
+    cx: &mut Context<QuillApp>,
+) -> AnyElement {
+    let count = count.to_string();
+    let label = tr_with(keys::Q_CHAT_PINNED_MESSAGES_COUNT, &[("count", &count)]);
     Button::new("pinned-bar-list")
         .icon(gpui_kit::assets::IconName::List)
+        .label(count)
         .ghost()
         .small()
         .selected(open)
+        .aria_expanded(open)
         .tooltip(tr(keys::Q_CHAT_PINNED_MESSAGES))
-        .accessibility_label(tr(keys::Q_CHAT_PINNED_MESSAGES))
+        .accessibility_label(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             let open = this.pinned_list_open_for(chat_id);
             this.set_pinned_list_open(chat_id, !open);

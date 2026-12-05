@@ -431,6 +431,7 @@
 "qll_chat_pick_a_topic_from_the" = "Pick a topic from the list to read and write in it.";
 "qll_chat_pinned_message" = "Pinned message #{count_index}";
 "qll_chat_pinned_messages" = "Pinned messages";
+"qll_chat_pinned_messages_count" = "Pinned messages ({count})";
 "qll_chat_playing_a_game" = "playing a game";
 "qll_chat_poll_stats" = "Poll Stats";
 "qll_chat_polls_are_restricted_here" = "Polls are restricted here";
