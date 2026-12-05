@@ -147,7 +147,9 @@ fn going_back_to_an_earlier_width_lays_out_nothing(cx: &mut TestAppContext) {
     let (app, mut vcx) = new_app(cx, "ready-chats");
     let vcx = &mut vcx;
     rtl_group(&app, vcx);
-    // The window opens at C, where a bubble is as wide as it gets.
+    // Sidebar and reading-column geometry can produce a new wrap width at
+    // 1000 even though the fixture opens at 1100. Visit C before replaying it.
+    layouts_resizing(&app, vcx, &[1000.]);
     for width in [700., 640.] {
         assert!(
             layouts_resizing(&app, vcx, &[width]) > 0,

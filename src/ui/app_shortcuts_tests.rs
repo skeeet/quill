@@ -396,3 +396,85 @@ fn chat_actions_menu_is_grouped_escape_keeps_the_chat_open(cx: &mut TestAppConte
     frames(&mut vcx);
     assert!(vcx.update(|window, _| window.find("popup-menu").visible()));
 }
+
+#[gpui_kit::test]
+fn dense_review_keeps_the_draft_and_focus_from_pins_through_find(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    use quill::ids::ChatId;
+
+    let _prefs = own_appearance_prefs("quill-dense-design-review");
+    let fixture = "ready-design-review";
+    for layout in [LayoutStyle::Classic, LayoutStyle::Floating] {
+        for density in [Density::Standard, Density::Compact] {
+            let (app, mut vcx) = new_app_with_fixture(cx, layout, fixture);
+            app.update(&mut vcx, |app, cx| {
+                app.set_appearance(cx, |appearance| appearance.density = density);
+            });
+            frames(&mut vcx);
+            let chat = ChatId(11);
+            app.read_with(&vcx, |app, cx| {
+                assert_eq!(app.open_chat_id(), Some(chat));
+                assert!(
+                    app.session().is_some_and(|session| {
+                        session.pinned_list(chat).len() == 8
+                            && session.chat_owner_or_admin(chat)
+                            && session.chats.len() >= 14
+                            && session.chats.get(&12).is_some_and(|channel| {
+                                channel.unread_count == 31_000 && session.effective_muted(channel)
+                            })
+                    }),
+                    "{fixture} has the pinned admin chat, dense rows and the muted channel"
+                );
+                assert_eq!(
+                    app.composer.read(cx).value(),
+                    "Draft for the next dispatch shift"
+                );
+            });
+
+            vcx.update(|window, cx| window.click("pinned-bar-list", cx));
+            frames(&mut vcx);
+            assert!(app.read_with(&vcx, |app, _| app.pinned_list_open_for(chat)));
+            vcx.update(|window, cx| window.click("chat-find", cx));
+            frames(&mut vcx);
+            assert!(app.read_with(&vcx, |app, _| app.chat_search_is_open()));
+            assert!(!app.read_with(&vcx, |app, _| app.pinned_list_open_for(chat)));
+            vcx.simulate_input("dispatch");
+            frames(&mut vcx);
+            assert_eq!(
+                app.read_with(&vcx, |app, cx| app.search_ui.chat_input.read(cx).value()),
+                "dispatch"
+            );
+            let results_open = |vcx: &VisualTestContext| {
+                app.read_with(vcx, |app, _| {
+                    app.session()
+                        .is_some_and(|session| session.search.chat_search.list_shown())
+                })
+            };
+            assert!(results_open(&vcx));
+            vcx.simulate_keystrokes("escape");
+            frames(&mut vcx);
+            assert!(!results_open(&vcx));
+            assert!(app.read_with(&vcx, |app, _| app.chat_search_is_open()));
+            assert!(vcx.update(|window, cx| {
+                app.read(cx)
+                    .search_ui
+                    .chat_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            }));
+            vcx.simulate_keystrokes("escape");
+            frames(&mut vcx);
+            assert!(!app.read_with(&vcx, |app, _| app.chat_search_is_open()));
+            assert_eq!(
+                vcx.update(|window, _| window.find("chat-find").focused()),
+                Some(true)
+            );
+            assert_eq!(app.read_with(&vcx, |app, _| app.open_chat_id()), Some(chat));
+            assert_eq!(
+                app.read_with(&vcx, |app, cx| app.composer.read(cx).value()),
+                "Draft for the next dispatch shift"
+            );
+        }
+    }
+}

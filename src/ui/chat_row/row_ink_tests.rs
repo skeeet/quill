@@ -135,12 +135,12 @@ fn muted_unread_count_meets_text_contrast_on_list_surfaces() {
     use gpui_kit::rgb;
 
     let mut examples = themes();
-    let mut high_contrast = ThemeColor::dark().as_ref().clone();
+    let mut high_contrast = *ThemeColor::dark().as_ref();
     high_contrast.sidebar = rgb(0x000000).into();
     high_contrast.muted_foreground = rgb(0xd9d9d9).into();
     high_contrast.primary_foreground = rgb(0xffffff).into();
     examples.push(("high contrast".into(), high_contrast));
-    let mut custom = ThemeColor::light().as_ref().clone();
+    let mut custom = *ThemeColor::light().as_ref();
     custom.sidebar = rgb(0xe2dcd5).into();
     custom.muted_foreground = rgb(0xc6bcb2).into();
     custom.primary = rgb(0xa39688).into();

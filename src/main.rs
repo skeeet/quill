@@ -615,12 +615,12 @@ fn run_screenshot_demo(demo: (ui::ScreenshotDemo, std::path::PathBuf)) {
     let demo_root = std::env::temp_dir().join(format!("quill-demo-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&demo_root);
     quill::settings::use_isolated_app_root(demo_root.clone());
-    // `QUILL_DEMO_THEME=dark` captures any fixture in the dark theme (the
-    // default follows the system appearance); `QUILL_DEMO_DENSITY=compact`
-    // in Compact mode.
+    // Demo overrides keep comparison themes independent of system appearance.
     let mut prefs = serde_json::Map::new();
-    if std::env::var("QUILL_DEMO_THEME").as_deref() == Ok("dark") {
-        prefs.insert("theme".into(), "dark".into());
+    if let Ok(theme) = std::env::var("QUILL_DEMO_THEME")
+        && matches!(theme.as_str(), "light" | "dark")
+    {
+        prefs.insert("theme".into(), theme.into());
         prefs.insert("auto_night".into(), "off".into());
     }
     if std::env::var("QUILL_DEMO_DENSITY").as_deref() == Ok("compact") {

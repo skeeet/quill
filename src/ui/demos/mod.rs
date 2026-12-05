@@ -12,6 +12,7 @@ mod code_highlight;
 mod common_groups;
 pub(in crate::ui) mod composer;
 mod derived_state;
+mod design_review;
 mod dice;
 mod direct_messages;
 mod direct_messages_admin;
