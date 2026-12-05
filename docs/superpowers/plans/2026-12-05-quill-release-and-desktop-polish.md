@@ -1,4 +1,4 @@
-# Release startup and desktop polish
+# Desktop polish
 
 Keep production launch on the real connection path, make navigation and reading surfaces easier to distinguish, and protect keyboard and accessibility behavior at larger scales. Use [the design system](../../design-system.md) and the [previous verification matrix](2026-12-04-quill-ux-verification.md).
 
@@ -6,14 +6,7 @@ Keep production launch on the real connection path, make navigation and reading 
 
 The previous signed Debug build captured four synthetic dark workspaces at 1200 × 800 points before native capture stopped at the user's request. Classic shows its navigational border but the pin band has nearly the same tone as the header. Floating uses a very low-contrast outer edge on the docked list and a strong accent fill for the active chat. Compact preserves more rows but puts type, mute, and unread marks into the same narrow visual lane. Full Navigation and pinned/search flows will be checked through GPUI Kit headless windows from here.
 
-Startup inspection found two independent demo-like paths in the shipped executable: the full-window first-run video can start from unfinished onboarding, and a failed credential gate can select a synthetic workspace. The previous Release reports embedded credentials, so the synthetic fallback is not evidence that it caused the user's particular launch. The screenshot CLI was also accepted by builds without the capture feature. Close these production paths before the visual refinements.
-
-### R1 · Production startup
-
-- [ ] Gate the automatic full-window introduction to local development. Preserve explicit replay and genuine connection/sign-in, including a fresh profile. Cover the startup policy for production, development, screenshot fixtures, and missing credentials without opening an OS window.
-- [ ] Keep missing-credential status on the real connection surface in production. Display the actual error as text and suppress credential-dependent controls. Keep the developer demo available in a development build. Run the full startup blocker matrix against the headless window.
-- [ ] Require a development build or explicit capture feature for the screenshot CLI. Check the packaged Release rejects the fixture arguments before creating any window. Keep the Debug parser and fixture registry working.
-- [ ] Compile both profiles from the integrated checkout and verify both macOS packages. Confirm the existing install and its settings stay in place.
+Startup investigation found the existing no-credentials development preview. The user chose to keep startup behavior and supply credentials later. No release startup changes are in scope.
 
 ### V1 · Pane boundaries and materials
 
@@ -23,7 +16,7 @@ Startup inspection found two independent demo-like paths in the shipped executab
 
 ### V2 · Dense chat-list hierarchy
 
-- [ ] Keep titles and the open chat above routine metadata. Reserve the count lane in Standard and Compact. Lower emphasis for muted unread counts with a quiet surface and a readable outline while leaving active counts filled.
+- [ ] Keep titles and the open chat above routine metadata. Remove routine channel, group, bot, and mute glyphs from the preview lane in Standard and Compact. Keep the security lock for secret chats, and keep peer type and mute in the accessible description and applicable actions. Reserve space for the count. Lower emphasis for muted unread counts with a quiet surface and a readable outline while leaving active counts filled.
 - [ ] Check the rendered status/metadata geometry and selection semantics at narrow sidebar widths with mixed scripts and a 31K count. Maintain at least 4.5:1 for counter labels and 3:1 for the identifying outline or fill in supported palettes, including selected rows.
 - [ ] Preserve muted, unread, mention, and manual-mark meaning in names or descriptions. Keep visible keyboard focus separate from open chat selection. Record tested states in the design system.
 
