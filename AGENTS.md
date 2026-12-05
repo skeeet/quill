@@ -23,8 +23,11 @@ Rules every person and coding agent follows in this repository.
   hotspot files, and how to add features without editing shared files.
 - **Tests are deterministic.** No sleeps, timeouts or wall-clock waits in
   tests; use the manual clocks and fakes.
-- **Verify UI changes in the real app** with the offline screenshot demos
-  (.claude/skills/verify).
+- **Test UI interactions headlessly.** Use GPUI Kit headless tests to simulate
+  typing, clicks, and keyboard shortcuts and to verify focus behavior.
+- **Ask before opening app windows for screenshots.** Get user approval before
+  opening a real Quill window for visual verification, including the offline
+  screenshot demos in `.claude/skills/verify`.
 - **Delete branches after merge.** GitHub deletes a PR's head branch
   when the PR merges; delete closed-PR branches and local branches and
   worktrees for merged work yourself. Long-lived branches are `main`,
@@ -43,3 +46,22 @@ python3 scripts/check-window-scope.py
 python3 scripts/check-layout-style.py
 bash scripts/check-file-size.sh
 ```
+
+## Globally installed UI/UX skills
+
+Before designing, implementing, or reviewing UI/UX work, agents must read and
+apply the globally installed skills that match the task. Start with
+`gpui-ui-design` for native Quill UI and use the other skills as their scope
+applies. Follow Quill's project conventions and pinned GPUI APIs when applying
+the guidance.
+
+| Skill | When to use it |
+| --- | --- |
+| `gpui-ui-design` | Native GPUI screens and components, including layout, focus, input, overlays, and accessibility. |
+| `build-gpui-apps` | App-level GPUI implementation, window lifecycle, native integration, or framework debugging. |
+| `desktop-app-design` | Keyboard-first workflows, multiple windows or panes, and dense desktop views. |
+| `apple-design:apple-design` | macOS-specific conventions, native interactions, and Apple accessibility review. |
+| `interface-design` | Product workflows, layout hierarchy, interaction states, and visual consistency. |
+| `impeccable` | Focused UX audits and polish covering typography, motion, copy, and accessibility. Apply guidance that fits the target platform. |
+| `use-design-system` | Shared tokens, reusable components and states, or design-system documentation. |
+| `ui-design` | Web UI design, responsive layouts, and component stress testing for web surfaces. |
