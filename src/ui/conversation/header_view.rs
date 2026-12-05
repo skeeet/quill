@@ -143,7 +143,11 @@ impl QuillApp {
             .when_some(call_user, |this, user_id| {
                 this.child(chat_call_button(user_id, cx))
             })
-            .child(chat_find_button(chat_search_open, cx))
+            .child(chat_find_button(
+                chat_search_open,
+                &self.history.chat_find_trigger,
+                cx,
+            ))
             .when(voice_ok, |this| {
                 this.child(self.chat_voice_chat_button(chat_id, call, cx))
             })
@@ -221,22 +225,22 @@ fn chat_call_button(user_id: i64, cx: &mut Context<QuillApp>) -> AnyElement {
 }
 
 #[inline(never)]
-fn chat_find_button(open: bool, cx: &mut Context<QuillApp>) -> AnyElement {
+fn chat_find_button(open: bool, focus: &FocusHandle, cx: &mut Context<QuillApp>) -> AnyElement {
+    let label = if open {
+        tr(keys::Q_CHAT_FOCUS_SEARCH_FIELD)
+    } else {
+        tr(keys::Q_CHAT_SEARCH_THIS_CHAT)
+    };
     Button::new("chat-find")
-        .icon(if open { IconName::X } else { IconName::Search })
+        .icon(IconName::Search)
         .ghost()
-        .tooltip(if open {
-            tr(keys::Q_CHAT_CLOSE_SEARCH)
-        } else {
-            tr(keys::Q_CHAT_SEARCH_THIS_CHAT)
-        })
-        .accessibility_label(tr(keys::Q_CHAT_SEARCH_THIS_CHAT))
+        .selected(open)
+        .aria_expanded(open)
+        .track_focus(focus)
+        .tooltip(label)
+        .accessibility_label(label)
         .on_click(cx.listener(|this, _, window, cx| {
-            if this.chat_search_is_open() {
-                this.close_chat_search_ui(window, cx);
-            } else {
-                this.open_chat_search_ui(window, cx);
-            }
+            this.open_chat_search_from_header(window, cx);
         }))
         .into_any_element()
 }

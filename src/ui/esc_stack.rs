@@ -293,6 +293,16 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
         }
     ),
     layer!(
+        "chat-search-sender",
+        |app| app.chat_search_is_open()
+            && app.session().is_some_and(|session| session
+                .search
+                .chat_search
+                .from_picker()
+                .is_some()),
+        |app, window, cx| app.toggle_chat_search_picker(window, cx)
+    ),
+    layer!(
         "chat-search-list",
         |app| app.chat_search_is_open()
             && app
@@ -470,6 +480,8 @@ pub(super) static WINDOW_LAYERS: &[&str] = &[
     "send-as",
     "reply-panels",
     "forward-picker",
+    "chat-search-sender",
+    "chat-search-list",
     "chat-search",
     "pinned-list",
     "selection-mode",

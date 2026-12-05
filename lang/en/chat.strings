@@ -535,6 +535,7 @@
 "qll_chat_search_messages_from_2" = "Search messages from";
 "qll_chat_search_public_posts_for_the" = "Search public posts for ★{paid_price}? The Stars are spent on this one search.";
 "qll_chat_search_public_posts_with_stars" = "Search public posts with Stars";
+"qll_chat_focus_search_field" = "Focus search field";
 "qll_chat_search_this_chat" = "Search this chat";
 "qll_chat_search_this_conversation" = "Search this conversation";
 "qll_chat_searching" = "Searching {subject}…";

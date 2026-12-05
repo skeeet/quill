@@ -225,7 +225,14 @@ impl QuillApp {
         let right = if count == 1 {
             pinned_bar_close_button(can_pin, chat_id, message_id, newest, cx)
         } else {
-            pinned_bar_list_button(open, chat_id, count, &self.history.pinned_list_trigger, cx)
+            pinned_bar_list_button(
+                open,
+                self.chat_search_is_open(),
+                chat_id,
+                count,
+                &self.history.pinned_list_trigger,
+                cx,
+            )
         };
         let preview = pinned_preview(&shown.preview)
             .id("pinned-message-preview")
@@ -610,6 +617,7 @@ fn pinned_bar_close_button(
 /// The pinned bar's list toggle when several messages are pinned.
 fn pinned_bar_list_button(
     open: bool,
+    searching: bool,
     chat_id: ChatId,
     count: usize,
     focus: &FocusHandle,
@@ -624,6 +632,7 @@ fn pinned_bar_list_button(
         .small()
         .selected(open)
         .aria_expanded(open)
+        .disabled(searching)
         .track_focus(focus)
         .tooltip(tr(keys::Q_CHAT_PINNED_MESSAGES))
         .accessibility_label(label)

@@ -408,6 +408,7 @@
 "qll_chat_search_messages_from_2" = "Поиск сообщений от";
 "qll_chat_search_public_posts_for_the" = "Искать публичные посты за ★{paid_price}? Звёзды будут списаны за этот поиск.";
 "qll_chat_search_public_posts_with_stars" = "Искать публичные посты за звёзды";
+"qll_chat_focus_search_field" = "Перейти в поле поиска";
 "qll_chat_search_this_chat" = "Искать в этом чате";
 "qll_chat_search_this_conversation" = "Искать в этом чате";
 "qll_chat_searching" = "Поиск: {subject}…";

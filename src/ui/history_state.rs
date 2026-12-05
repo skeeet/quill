@@ -216,6 +216,9 @@ pub(crate) struct HistoryUi {
     pub(super) pinned_list_open: Option<OpenPinnedList>,
     pub(super) pinned_list_trigger: FocusHandle,
     pub(super) pinned_actions_trigger: FocusHandle,
+    pub(super) chat_find_trigger: FocusHandle,
+    /// The active search's return target when opened from the header.
+    pub(super) chat_search_from_header: Option<AccountChat>,
     /// Middle-click autoscroll over the history (`autoscroll_ui`).
     pub(super) autoscroll: super::autoscroll_ui::AutoscrollUi,
     /// Smooth reveal of a bot's streaming reply (`bot_stream`).
@@ -336,6 +339,8 @@ impl HistoryUi {
             pinned_list_open: None,
             pinned_list_trigger: cx.focus_handle(),
             pinned_actions_trigger: cx.focus_handle(),
+            chat_find_trigger: cx.focus_handle(),
+            chat_search_from_header: None,
             autoscroll: Default::default(),
             stream_reveal: Default::default(),
             vanishing: Default::default(),
