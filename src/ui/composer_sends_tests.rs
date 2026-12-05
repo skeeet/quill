@@ -813,6 +813,7 @@ fn slow_mode_refuses_a_send_of_more_than_one_message_and_keeps_the_tray(cx: &mut
 #[gpui_kit::test]
 fn a_background_accounts_failed_preparation_does_not_toast_the_screen(cx: &mut TestAppContext) {
     use crate::ui::send_prep::SendOrigin;
+    use crate::ui::send_recovery::SendBatch;
     let (app, mut vcx) = new_app(cx);
     app.update(&mut vcx, |app, cx| {
         let screen = app.session().expect("demo session").account.clone();
@@ -826,7 +827,7 @@ fn a_background_accounts_failed_preparation_does_not_toast_the_screen(cx: &mut T
             let origin = SendOrigin::new(slot, A, String::new(), &[]);
             app.finish_media_prep(
                 job,
-                origin,
+                SendBatch::new(origin, Vec::new()),
                 Err(quill::composer::PrepareError::Unreadable),
                 None,
                 cx,
@@ -1324,4 +1325,131 @@ fn an_armed_clear_whose_answer_is_queued_is_not_pruned() {
     );
     prune(&mut sends, &session);
     assert!(!sends.has_draft_clear(&slot), "a lost request settles it");
+}
+
+#[gpui_kit::test]
+fn preparation_failure_stays_with_its_draft_and_can_be_dismissed(cx: &mut TestAppContext) {
+    use crate::ui::send_prep::SendOrigin;
+    use crate::ui::send_recovery::SendBatch;
+    use quill::composer::{ComposerSnapshot, PrepareError};
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-send-recovery");
+    let (app, mut vcx) = new_app(cx);
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.select_listed_chat(A, window, cx);
+        app.set_composer_markup("keep this caption", window, cx);
+        let attachment = photo("send-recovery-fixture.jpg");
+        app.update_pending_attachments(|tray| tray.push(attachment.clone()));
+        let session = app.session().expect("ready fixture");
+        let snap = ComposerSnapshot::capture_with_attachment(
+            A,
+            session.view_generation,
+            "keep this caption",
+            Some(attachment),
+        );
+        let slot = app.send_slot().expect("composer slot");
+        let job = app
+            .composer_sends
+            .prep
+            .begin(slot.clone())
+            .expect("a prep job");
+        let origin = SendOrigin::new(
+            slot,
+            A,
+            app.composer_markup(cx),
+            std::slice::from_ref(&snap),
+        );
+        app.finish_media_prep(
+            job,
+            SendBatch::new(origin, vec![snap]),
+            Err(PrepareError::Unreadable),
+            Some(window),
+            cx,
+        );
+    });
+    let redraw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        for _ in 0..3 {
+            vcx.update(|window, cx| window.render_frame(cx));
+        }
+    };
+    redraw(&mut vcx);
+    let visible = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, _| {
+            window
+                .try_find("composer-send-recovery")
+                .is_some_and(|row| row.visible())
+        })
+    };
+    assert!(
+        visible(&mut vcx),
+        "preparation failure stays adjacent to the draft"
+    );
+    assert!(vcx.update(|window, _| window.find("composer-retry-send").visible()));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.set_composer_markup("changed since the failed send", window, cx);
+        cx.notify();
+    });
+    redraw(&mut vcx);
+    assert!(visible(&mut vcx));
+    assert!(vcx.update(|window, _| window.try_find("composer-retry-send").is_none()));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.set_composer_markup("keep this caption", window, cx);
+        cx.notify();
+    });
+    redraw(&mut vcx);
+    assert!(vcx.update(|window, _| window.find("composer-retry-send").visible()));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.select_listed_chat(B, window, cx)
+    });
+    redraw(&mut vcx);
+    assert!(!visible(&mut vcx));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.select_listed_chat(A, window, cx)
+    });
+    redraw(&mut vcx);
+    assert!(visible(&mut vcx));
+    vcx.update(|window, cx| window.click("composer-dismiss-send-recovery", cx));
+    redraw(&mut vcx);
+    assert!(!visible(&mut vcx));
+    app.read_with(&vcx, |app, cx| {
+        assert_eq!(app.pending_attachments().len(), 1);
+        assert_eq!(app.composer_markup(cx), "keep this caption");
+    });
+}
+
+#[gpui_kit::test]
+fn resend_is_offered_only_after_a_retryable_message_failure(cx: &mut TestAppContext) {
+    use crate::ui::menu_states::MessageMenuState;
+    use gpui_kit::point;
+    use quill::state::SendState;
+
+    let (app, mut vcx) = new_app(cx);
+    let message = MessageId(102);
+    for (state, can_retry) in [
+        (SendState::Unconfirmed, false),
+        (SendState::Failed { can_retry: false }, false),
+        (SendState::Failed { can_retry: true }, true),
+    ] {
+        app.update(&mut vcx, |app, cx| {
+            app.close_message_menu();
+            let history = app
+                .demo_session
+                .as_mut()
+                .and_then(|session| session.histories.get_mut(&A.0))
+                .expect("demo history");
+            history.messages.get_mut(&message.0).expect("message").send = state;
+            app.message_ui.menu.open_at(MessageMenuState {
+                chat_id: A,
+                message_id: message,
+                position: point(px(540.), px(210.)),
+            });
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        vcx.update(|window, _| {
+            assert_eq!(window.try_find("menu-retry").is_some(), can_retry);
+            assert!(window.try_find("composer-send-recovery").is_none());
+        });
+    }
 }

@@ -579,6 +579,7 @@ mod send_effects;
 mod send_fly;
 mod send_limits;
 mod send_prep;
+mod send_recovery;
 mod service_row;
 mod settings_account_ui;
 mod settings_phone_suggestion;

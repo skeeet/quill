@@ -256,7 +256,7 @@ impl Default for PendingSend {
 static NOTHING_PENDING: PendingSend = PendingSend::EMPTY;
 
 /// One composer's slot: the account, and the chat and topic in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SendSlot {
     pub(super) account: AccountKey,
     pub(super) draft: DraftKey,

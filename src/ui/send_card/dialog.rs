@@ -200,6 +200,7 @@ impl QuillApp {
             // The field's keys and the paste that adds files: the kit's
             // dialog layer is outside the window root that binds them.
             .caption_actions(owner, scope)
+            .children(self.send_recovery_row(cx))
             .children(self.composer_options_row(cx))
             .children(self.text_limit_bar(cx))
             .child(self.send_box_caption(cx))

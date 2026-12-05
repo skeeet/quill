@@ -14,69 +14,114 @@
 //! files" note (it does not queue), so the messages keep their order. The
 //! jobs are the app's (`ComposerSends::prep`), so their numbers are unique.
 //!
-//! A failed or timed out preparation changes nothing but the toast: the
-//! draft, the tray and the reply are still there for another try. After a
+//! A failed or timed out preparation stays with the draft and preserves the
+//! tray and reply for a retry. After a
 //! successful send only what Send took is cleared: text typed or files
 //! added meanwhile stay. When the driver refuses a later message after
 //! earlier ones went out, exactly the snapshots that went out are cleared
-//! (their files from the tray, their text from the draft), what is left stays
-//! for another try, and the toast says how many went.
+//! (their files from the tray, their text from the draft), the remainder
+//! stays with the draft and its recovery controls.
 #![deny(clippy::indexing_slicing)]
 
 use super::app::QuillApp;
 use super::composer_sends::SendSlot;
 use super::composer_state::DraftClear;
+use super::send_recovery::{BatchHandoff, RetryPhase, SendBatch, SendFailure};
 use super::status_note::StatusNote;
 use super::user_error::user_error;
 use gpui_kit::*;
 use quill::composer::{ComposerSnapshot, PrepareError, PreparedMedia};
+use quill::connect::{ConnectSendError, SendPlace};
 use quill::ids::{AccountKey, ChatId, RequestId};
 use quill::lang::{keys, tr, tr_with};
 use quill::text_split::SplitText;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// The slots with a send being prepared.
+/// In-flight preparation and recoverable failures share the draft's slot.
 #[derive(Default)]
 pub(crate) struct SendPrepState {
     next_id: u64,
-    jobs: Vec<PrepJob>,
+    stages: HashMap<SendSlot, SendStage>,
 }
 
-struct PrepJob {
-    id: u64,
-    slot: SendSlot,
+enum SendStage {
+    Preparing(RequestId),
+    Failed(Box<SendFailure>),
 }
 
 impl SendPrepState {
-    /// Start a job for `slot`: its number, or `None` when the slot already
-    /// has one (the caller refuses that Send, so the sends of one chat go out
-    /// in the order they were made).
-    pub(super) fn begin(&mut self, slot: SendSlot) -> Option<u64> {
+    fn next_id(&mut self) -> RequestId {
+        self.next_id = self.next_id.wrapping_add(1);
+        RequestId(self.next_id)
+    }
+
+    /// One preparation at a time. An explicit new send replaces an old failure.
+    pub(super) fn begin(&mut self, slot: SendSlot) -> Option<RequestId> {
         if self.is_preparing(&slot) {
             return None;
         }
-        self.next_id = self.next_id.wrapping_add(1);
-        let id = self.next_id;
-        self.jobs.push(PrepJob { id, slot });
+        let id = self.next_id();
+        self.stages.insert(slot, SendStage::Preparing(id));
         Some(id)
     }
 
-    /// End job `id`: the slot it was for, or `None` when it was cancelled
-    /// meanwhile (its account left) and must not send.
-    pub(super) fn finish(&mut self, id: u64) -> Option<SendSlot> {
-        let at = self.jobs.iter().position(|job| job.id == id)?;
-        Some(self.jobs.remove(at).slot)
+    /// Finish only the preparation that asked. A removed account has no job.
+    #[cfg(test)]
+    pub(super) fn finish(&mut self, id: RequestId) -> Option<SendSlot> {
+        let slot = self.stages.iter().find_map(|(slot, stage)| {
+            matches!(stage, SendStage::Preparing(asked) if *asked == id).then(|| slot.clone())
+        })?;
+        self.stages.remove(&slot);
+        Some(slot)
+    }
+
+    fn finish_for(&mut self, slot: &SendSlot, id: RequestId) -> bool {
+        if !matches!(self.stages.get(slot), Some(SendStage::Preparing(asked)) if *asked == id) {
+            return false;
+        }
+        self.stages.remove(slot);
+        true
     }
 
     pub(super) fn is_preparing(&self, slot: &SendSlot) -> bool {
-        self.jobs.iter().any(|job| &job.slot == slot)
+        matches!(self.stages.get(slot), Some(SendStage::Preparing(_)))
     }
 
-    /// The account logged out or was removed: its jobs end unsent.
+    pub(super) fn failure(&self, slot: &SendSlot) -> Option<&SendFailure> {
+        match self.stages.get(slot)? {
+            SendStage::Failed(failure) => Some(failure),
+            SendStage::Preparing(_) => None,
+        }
+    }
+
+    pub(super) fn take_failure(&mut self, slot: &SendSlot, id: RequestId) -> Option<SendFailure> {
+        (self.failure(slot)?.id == id).then_some(())?;
+        match self.stages.remove(slot)? {
+            SendStage::Failed(failure) => Some(*failure),
+            SendStage::Preparing(_) => None,
+        }
+    }
+
+    fn remember_failure(&mut self, batch: SendBatch, phase: RetryPhase, notice: String) {
+        let slot = batch.origin.slot.clone();
+        let id = self.next_id();
+        self.stages.insert(
+            slot,
+            SendStage::Failed(Box::new(SendFailure {
+                id,
+                notice,
+                phase,
+                batch,
+            })),
+        );
+    }
+
+    /// Logging out or removing the account ends its preparations and retries.
     pub(super) fn cancel_account(&mut self, account: &AccountKey) {
-        self.jobs.retain(|job| &job.slot.account != account);
+        self.stages.retain(|slot, _| &slot.account != account);
     }
 }
 
@@ -85,6 +130,7 @@ impl SendPrepState {
 pub(super) struct SendOrigin {
     pub(super) slot: SendSlot,
     pub(super) chat_id: ChatId,
+    pub(super) place: SendPlace,
     /// The composer's markup when Send was tapped.
     pub(super) markup: String,
     /// The files of the snapshots.
@@ -108,6 +154,7 @@ impl SendOrigin {
         Self {
             slot,
             chat_id,
+            place: SendPlace::default(),
             markup,
             files,
             split: None,
@@ -158,12 +205,12 @@ pub(super) fn plan_cleanup(
 /// What is left in the composer text after the first `sent` snapshots went
 /// out: a split long text keeps the rest of its cut; a media caption rides the
 /// first snapshot, so once that one is out nothing of it is left.
-pub(super) fn unsent_text(
-    split: Option<&SplitText>,
-    snaps: &[ComposerSnapshot],
-    sent: usize,
-) -> String {
-    let rest = snaps.get(sent..).unwrap_or_default();
+#[cfg(test)]
+fn unsent_text(split: Option<&SplitText>, snaps: &[ComposerSnapshot], sent: usize) -> String {
+    unsent_text_after(split, snaps.get(sent..).unwrap_or_default(), sent)
+}
+
+fn unsent_text_after(split: Option<&SplitText>, rest: &[ComposerSnapshot], sent: usize) -> String {
     if rest
         .iter()
         .any(|snap| snap.content != quill::composer::SendContent::Text)
@@ -219,31 +266,31 @@ impl QuillApp {
     /// Read the files in the background, then send. Returns at once.
     pub(super) fn begin_media_prep(
         &mut self,
-        origin: SendOrigin,
-        snaps: Vec<ComposerSnapshot>,
+        batch: SendBatch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(job) = self.composer_sends.prep.begin(origin.slot.clone()) else {
+        let Some(job) = self.composer_sends.prep.begin(batch.origin.slot.clone()) else {
             return;
         };
         self.set_note(StatusNote::silent(tr(keys::Q_OPS_PREPARING_THE_FILES)));
         cx.notify();
-        let worker =
-            cx.background_spawn(async move { prepare_snapshots(snaps, PreparedMedia::prepare) });
+        let snapshots = batch.remaining.clone();
+        let worker = cx
+            .background_spawn(async move { prepare_snapshots(snapshots, PreparedMedia::prepare) });
         self.spawn_scoped_in(window, cx, async move |this, cx| {
             let prepared = worker.await;
-            let mut done = Some((origin, prepared));
+            let mut done = Some((batch, prepared));
             // The window Send was tapped in finishes it while it still
             // shows the slot. One that shows another chat now leaves it to
             // the window that does show the slot, below: finished here, the
             // sent caption and reply stayed in that window's composer.
             let _ = this.update_in(cx, |this, window, cx| {
-                let shown_here = done
-                    .as_ref()
-                    .is_some_and(|(origin, _)| this.send_slot().as_ref() == Some(&origin.slot));
-                if shown_here && let Some((origin, prepared)) = done.take() {
-                    this.finish_media_prep(job, origin, prepared, Some(window), cx);
+                let shown_here = done.as_ref().is_some_and(|(batch, _)| {
+                    this.send_slot().as_ref() == Some(&batch.origin.slot)
+                });
+                if shown_here && let Some((batch, prepared)) = done.take() {
+                    this.finish_media_prep(job, batch, prepared, Some(window), cx);
                 }
             });
             // Its window closed, shows another chat, or another account
@@ -254,7 +301,7 @@ impl QuillApp {
             let shown = this
                 .app()
                 .update(cx, |this, cx| {
-                    let slot = done.as_ref().map(|(origin, _)| origin.slot.clone())?;
+                    let slot = done.as_ref().map(|(batch, _)| batch.origin.slot.clone())?;
                     this.window_where(cx, |app| app.send_slot().as_ref() == Some(&slot))
                 })
                 .ok()
@@ -265,17 +312,17 @@ impl QuillApp {
                     let _ = app.update(cx, |this, cx| {
                         this.in_window_scope(scope, cx, |this, cx| {
                             this.asked_in_place(|this| {
-                                if let Some((origin, prepared)) = done.take() {
-                                    this.finish_media_prep(job, origin, prepared, Some(window), cx);
+                                if let Some((batch, prepared)) = done.take() {
+                                    this.finish_media_prep(job, batch, prepared, Some(window), cx);
                                 }
                             });
                         });
                     });
                 });
             }
-            if let Some((origin, prepared)) = done.take() {
+            if let Some((batch, prepared)) = done.take() {
                 let _ = this.app().update(cx, |this, cx| {
-                    this.finish_media_prep(job, origin, prepared, None, cx);
+                    this.finish_media_prep(job, batch, prepared, None, cx);
                 });
             }
         })
@@ -286,20 +333,28 @@ impl QuillApp {
     /// `None` once it closed or its account left the screen.
     pub(super) fn finish_media_prep(
         &mut self,
-        job: u64,
-        origin: SendOrigin,
+        job: RequestId,
+        mut batch: SendBatch,
         prepared: Result<Vec<ComposerSnapshot>, PrepareError>,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if self.composer_sends.prep.finish(job).is_none() {
+        if !self.composer_sends.prep.finish_for(&batch.origin.slot, job) {
             return;
         }
         match prepared {
-            Ok(snaps) => self.deliver_live_send(origin, snaps, window, cx),
-            Err(err) => {
-                // Nothing was taken from the composer: the draft stays.
-                self.note_for_send_origin(&origin, StatusNote::error(user_error(&err)));
+            Ok(snapshots) => {
+                batch.remaining = snapshots;
+                self.deliver_live_send(batch, window, cx);
+            }
+            Err(error) => {
+                let notice = user_error(&error);
+                if window.is_none() {
+                    self.note_for_send_origin(&batch.origin, StatusNote::error(notice.clone()));
+                }
+                self.composer_sends
+                    .prep
+                    .remember_failure(batch, RetryPhase::Prepare, notice);
                 cx.notify();
             }
         }
@@ -325,84 +380,85 @@ impl QuillApp {
     /// stored draft and the tray are cleared then, not a composer).
     pub(super) fn deliver_live_send(
         &mut self,
-        origin: SendOrigin,
-        snaps: Vec<ComposerSnapshot>,
+        mut batch: SendBatch,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        let origin = &batch.origin;
         let on_screen = self
             .session()
             .is_some_and(|session| session.account == origin.slot.account);
-        let (Some(live), Some(first)) = (self.live_of(&origin.slot.account), snaps.first()) else {
-            self.note_for_send_origin(
-                &origin,
-                StatusNote::error(tr(keys::Q_CHAT_COULD_NOT_SEND_MESSAGE)),
-            );
-            cx.notify();
+        let Some(first) = batch.remaining.first() else {
             return;
         };
         let scheduling = first.send_options.scheduling;
-        let mut sent = 0usize;
-        let mut requests = Vec::new();
-        let mut failure = None;
-        for snap in &snaps {
-            match live.driver.send_snapshot(snap) {
-                Ok(request) => {
-                    sent += 1;
-                    requests.push(request);
-                }
-                Err(err) => {
-                    failure = Some(err);
-                    break;
-                }
+        let place = origin.place;
+        let total = batch.handed_off + batch.remaining.len();
+        let Some(live) = self.live_of(&origin.slot.account) else {
+            let notice = tr(keys::Q_CHAT_COULD_NOT_SEND_MESSAGE).to_owned();
+            if window.is_none() {
+                self.note_for_send_origin(&batch.origin, StatusNote::error(notice.clone()));
             }
-        }
-        let total = snaps.len();
-        let is_open = window.is_some() && self.send_slot().as_ref() == Some(&origin.slot);
+            self.composer_sends
+                .prep
+                .remember_failure(batch, RetryPhase::Submit, notice);
+            cx.notify();
+            return;
+        };
+        let BatchHandoff {
+            requests,
+            submitted,
+            rejected,
+        } = batch.try_handoff(|snapshot| live.driver.send_snapshot_to(&place, snapshot));
+        let is_open = window.is_some() && self.send_slot().as_ref() == Some(&batch.origin.slot);
         let window = window.filter(|_| is_open);
-        if sent > 0 {
-            // Clear exactly what went out: the files of the sent snapshots
-            // and the text they took. A partial send keeps the rest.
-            let sent_snaps = snaps.get(..sent).unwrap_or_default();
+        let handed_off = batch.handed_off;
+        let sent_now = submitted.len();
+        if sent_now > 0 {
+            let origin = &batch.origin;
             let done = SendOrigin::new(
                 origin.slot.clone(),
                 origin.chat_id,
                 origin.markup.clone(),
-                sent_snaps,
+                &submitted,
             );
-            let left = unsent_text(origin.split.as_deref(), &snaps, sent);
+            let left = unsent_text_after(origin.split.as_deref(), &batch.remaining, handed_off);
             self.clear_after_send(&done, &requests, window, &left, cx);
+            batch.origin.markup = left;
         }
-        // The notes are the screen's: an account in the background sends
-        // without one.
-        if !on_screen {
-            cx.notify();
-            return;
-        }
-        match failure {
+        match rejected {
             None => {
-                self.set_note(self.send_started_note(scheduling, tr(keys::Q_CHAT_SENDING)));
+                if on_screen {
+                    self.set_note(self.send_started_note(scheduling, tr(keys::Q_CHAT_SENDING)));
+                }
             }
-            Some(quill::connect::ConnectSendError::CaptionTooLong { limit })
-                if is_open && sent == 0 =>
-            {
-                // MED4: runtime `message_caption_length_max` refusal — the
-                // counter already warned; this names the limit.
-                // tdesktop `CaptionLimitBox`: the limit box says by how
-                // much, with Premium's 4096 as the way out. The count is
-                // the caption Send took, not what is typed since.
-                let over = origin.markup.chars().count() as i64 - i64::from(limit);
+            Some(ConnectSendError::CaptionTooLong { limit }) if is_open && handed_off == 0 => {
+                let over = batch.origin.markup.chars().count() as i64 - i64::from(limit);
                 self.show_premium_limit(
                     quill::premium_limits::PremiumLimitKind::Caption,
                     over.max(0),
                     cx,
                 );
             }
-            Some(_) if sent > 0 => {
-                self.set_note(partly_sent_note(sent, total));
-            }
             Some(_) => {
-                self.set_note(StatusNote::error(tr(keys::Q_CHAT_COULD_NOT_SEND_MESSAGE)));
+                let notice = if handed_off == 0 {
+                    tr(keys::Q_CHAT_COULD_NOT_SEND_MESSAGE).to_owned()
+                } else {
+                    tr_with(
+                        keys::Q_CHAT_SEND_PARTIAL_RECOVERY,
+                        &[
+                            ("sent", &handed_off.to_string()),
+                            ("total", &total.to_string()),
+                            ("remaining", &batch.remaining.len().to_string()),
+                        ],
+                    )
+                };
+                if !is_open {
+                    self.note_for_send_origin(&batch.origin, StatusNote::error(notice.clone()));
+                }
+                self.composer_sends
+                    .prep
+                    .remember_failure(batch, RetryPhase::Submit, notice);
             }
         }
         cx.notify();
@@ -604,6 +660,94 @@ mod tests {
     }
 
     #[test]
+    fn partial_send_retry_uses_only_unsent_items() {
+        use super::{RetryPhase, SendBatch};
+        use quill::connect::ConnectSendError;
+        use quill::ids::RequestId;
+
+        let key = slot("a", 11);
+        let snapshots: Vec<_> = (1..=5)
+            .map(|index| photo_snapshot(11, &format!("/synthetic/{index}.jpg")))
+            .collect();
+        let origin = SendOrigin::new(key.clone(), ChatId(11), "caption".into(), &snapshots);
+        let mut batch = SendBatch::new(origin, snapshots);
+        let mut accepted = Vec::new();
+        let submitted = |snapshot: &ComposerSnapshot| {
+            snapshot
+                .content
+                .attachments()
+                .first()
+                .unwrap()
+                .file_name
+                .clone()
+        };
+        let first = batch.try_handoff(|snapshot| {
+            if accepted.len() == 2 {
+                return Err(ConnectSendError::Native);
+            }
+            accepted.push(submitted(snapshot));
+            Ok(RequestId(accepted.len() as u64))
+        });
+        assert_eq!(first.requests.len(), 2);
+        assert!(matches!(first.rejected, Some(ConnectSendError::Native)));
+        assert_eq!(batch.remaining.len(), 3);
+
+        let mut prep = SendPrepState::default();
+        prep.remember_failure(batch, RetryPhase::Submit, "2 of 5".into());
+        let failure = prep.failure(&key).unwrap().id;
+        assert!(prep.take_failure(&slot("b", 11), failure).is_none());
+        let mut batch = prep.take_failure(&key, failure).unwrap().batch;
+        let job = prep.begin(key.clone()).unwrap();
+        assert!(
+            prep.take_failure(&key, failure).is_none(),
+            "duplicate activation"
+        );
+        assert!(
+            !prep.finish_for(&slot("a", 12), job),
+            "a different chat cannot complete the job"
+        );
+        assert!(prep.is_preparing(&key));
+
+        let retry = batch.try_handoff(|snapshot| {
+            if accepted.len() == 3 {
+                return Err(ConnectSendError::Native);
+            }
+            accepted.push(submitted(snapshot));
+            Ok(RequestId(accepted.len() as u64))
+        });
+        assert_eq!(retry.requests.len(), 1);
+        assert!(matches!(retry.rejected, Some(ConnectSendError::Native)));
+        assert!(prep.finish_for(&key, job));
+        assert_eq!(batch.handed_off, 3);
+        assert_eq!(batch.remaining.len(), 2);
+        prep.remember_failure(batch, RetryPhase::Submit, "3 of 5".into());
+        assert!(
+            prep.take_failure(&key, failure).is_none(),
+            "the first action is stale"
+        );
+        let next = prep.failure(&key).unwrap().id;
+        let mut batch = prep.take_failure(&key, next).unwrap().batch;
+        let tail = batch.try_handoff(|snapshot| {
+            accepted.push(submitted(snapshot));
+            Ok(RequestId(accepted.len() as u64))
+        });
+        assert!(tail.rejected.is_none());
+        assert_eq!(tail.requests.len(), 2);
+        assert!(batch.remaining.is_empty());
+        assert_eq!(
+            accepted,
+            [
+                "/synthetic/1.jpg",
+                "/synthetic/2.jpg",
+                "/synthetic/3.jpg",
+                "/synthetic/4.jpg",
+                "/synthetic/5.jpg",
+            ]
+        );
+        assert!(prep.failure(&key).is_none());
+    }
+
+    #[test]
     fn a_prepared_snapshot_keeps_its_chat_and_carries_its_media() {
         let snaps = vec![photo_snapshot(11, "/x/a.jpg")];
         let sent = prepare_snapshots(snaps, |_, _| Ok(PreparedMedia::default())).unwrap();
@@ -663,6 +807,7 @@ mod tests {
         SendOrigin {
             slot: slot("a", 11),
             chat_id: ChatId(11),
+            place: Default::default(),
             markup: "caption".into(),
             split: None,
             files: files.iter().map(PathBuf::from).collect(),

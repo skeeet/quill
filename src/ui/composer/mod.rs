@@ -374,11 +374,24 @@ impl QuillApp {
                         &snaps,
                     );
                     origin.split = split;
+                    if let Some(live) = &self.live {
+                        origin.place = live.driver.send_place(chat_id);
+                    }
+                    if let Some(id) = self
+                        .composer_sends
+                        .prep
+                        .failure(&origin.slot)
+                        .map(|failure| failure.id)
+                    {
+                        let _ = self.composer_sends.prep.take_failure(&origin.slot, id);
+                    }
                     self.note_message_leaving(&text_for_memory);
-                    if snaps.iter().any(ComposerSnapshot::needs_media_prep) {
-                        self.begin_media_prep(origin, snaps, window, cx);
+                    let prepare = snaps.iter().any(ComposerSnapshot::needs_media_prep);
+                    let batch = super::send_recovery::SendBatch::new(origin, snaps);
+                    if prepare {
+                        self.begin_media_prep(batch, window, cx);
                     } else {
-                        self.deliver_live_send(origin, snaps, Some(window), cx);
+                        self.deliver_live_send(batch, Some(window), cx);
                     }
                     return;
                 }
