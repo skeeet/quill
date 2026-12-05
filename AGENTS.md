@@ -58,11 +58,15 @@ or changing a shared UI pattern.
 
 ## Globally installed UI/UX skills
 
-Before designing, implementing, or reviewing UI/UX work, agents must read and
-apply the globally installed skills that match the task. Start with
-`gpui-ui-design` for native Quill UI and use the other skills as their scope
-applies. Follow Quill's project conventions and pinned GPUI APIs when applying
-the guidance.
+For every UI/UX design, implementation, or review task, all agents and
+subagents must read and use every design skill in the table below. The
+assigning agent must include this requirement in every delegated UI/UX task
+and verify the worker applied the skills before accepting the work.
+
+Apply each skill's guidance to the actual surface and platform. Use Quill's
+pinned GPUI APIs, repository GPUI Kit guides, and design system for the native
+client. Apply the web skills' transferable review criteria to native UI and
+their framework-specific implementation guidance to web surfaces.
 
 | Skill | When to use it |
 | --- | --- |
