@@ -2,11 +2,12 @@
 
 use super::*;
 use crate::ui::chrome::bars::BarLine;
-use crate::ui::lean_buttons::ghost_text_button;
+use crate::ui::history_state::OpenPinnedList;
 use crate::ui::pressable::PressableDiv;
 use crate::ui::status_note::StatusNote;
 use crate::ui::surface_reveal::{self, PinnedShown};
 use gpui_base::LogicalStyledExt as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use quill::ids::AccountChat;
 use quill::lang::{keys, tr, tr_with, trn};
 
@@ -14,6 +15,8 @@ use quill::lang::{keys, tr, tr_with, trn};
 const PINNED_SWAP_SHIFT: f32 = 10.;
 
 const PINNED_LINE_HEIGHT: f32 = 20.;
+const PINNED_PANEL_HEADER_HEIGHT: f32 = 32.;
+const PINNED_PANEL_VIEWPORT_SHARE: f32 = 0.4;
 
 fn pinned_preview(preview: &str) -> Div {
     div()
@@ -102,7 +105,10 @@ impl QuillApp {
         let Some(key) = self.pinned_key(chat_id) else {
             return false;
         };
-        self.history.pinned_list_open.as_ref() == Some(&key)
+        self.history
+            .pinned_list_open
+            .as_ref()
+            .is_some_and(|panel| panel.owner == key)
             && self
                 .session()
                 .is_some_and(|session| session.pinned_list(chat_id).len() > 1)
@@ -111,11 +117,34 @@ impl QuillApp {
     /// Open or close `chat_id`'s pinned list. Closing it for a chat that
     /// is not the one open leaves the other's alone.
     pub(in crate::ui) fn set_pinned_list_open(&mut self, chat_id: ChatId, open: bool) {
-        let key = self.pinned_key(chat_id);
-        if open {
-            self.history.pinned_list_open = key;
-        } else if self.history.pinned_list_open == key {
+        let Some(key) = self.pinned_key(chat_id) else {
+            return;
+        };
+        let same = self
+            .history
+            .pinned_list_open
+            .as_ref()
+            .is_some_and(|panel| panel.owner == key);
+        if open && !same {
+            self.history.pinned_list_open = Some(OpenPinnedList {
+                owner: key,
+                height: Default::default(),
+                scroll: ScrollHandle::new(),
+            });
+        } else if !open && same {
             self.history.pinned_list_open = None;
+        }
+    }
+
+    pub(in crate::ui) fn dismiss_pinned_list(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(chat_id) = self.open_chat_id() {
+            self.set_pinned_list_open(chat_id, false);
+            window.focus(&self.history.pinned_list_trigger, cx);
+            cx.notify();
         }
     }
 
@@ -192,10 +221,11 @@ impl QuillApp {
             .chats
             .get(&chat_id.0)
             .is_some_and(|chat| chat.can_pin_messages());
+        let open = self.pinned_list_open_for(chat_id);
         let right = if count == 1 {
             pinned_bar_close_button(can_pin, chat_id, message_id, newest, cx)
         } else {
-            pinned_bar_list_button(self.pinned_list_open_for(chat_id), chat_id, count, cx)
+            pinned_bar_list_button(open, chat_id, count, &self.history.pinned_list_trigger, cx)
         };
         let preview = pinned_preview(&shown.preview)
             .id("pinned-message-preview")
@@ -239,56 +269,59 @@ impl QuillApp {
                 .gap_2()
                 .text_color(cx.theme().foreground)
                 .map(|this| self.pinned_bar_frame(this, cx))
-                .child(
-                    div()
-                        .id("pinned-message-jump")
-                        .flex_row_dir(cx)
-                        .self_stretch()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        .flex_1()
-                        .role(gpui_kit::Role::Button)
-                        .aria_label(format!(
-                            "{} — {}",
-                            tr(keys::Q_CHAT_GO_TO_PINNED_MESSAGE),
-                            shown.preview
-                        ))
-                        .aria_description(shown.title.clone())
-                        .tab_index(0)
-                        .rounded_sm()
-                        .pressable(cx.theme())
-                        .test_support()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.jump_to_pinned_message(message_id, cx);
-                            if let Some(key) = this.pinned_key(chat_id) {
-                                this.history
-                                    .pinned_cursor
-                                    .insert(key, (index + 1) % count.max(1));
-                            }
-                            cx.notify();
-                        }))
-                        .child(
-                            Icon::new(gpui_kit::assets::IconName::Pin)
-                                .size(px(16.))
-                                .flex_none()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(text),
-                )
+                .when(open, |bar| bar.justify_end())
+                .when(!open, |bar| {
+                    bar.child(
+                        div()
+                            .id("pinned-message-jump")
+                            .flex_row_dir(cx)
+                            .self_stretch()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .flex_1()
+                            .role(gpui_kit::Role::Button)
+                            .aria_label(format!(
+                                "{} — {}",
+                                tr(keys::Q_CHAT_GO_TO_PINNED_MESSAGE),
+                                shown.preview
+                            ))
+                            .aria_description(shown.title.clone())
+                            .tab_index(0)
+                            .rounded_sm()
+                            .pressable(cx.theme())
+                            .test_support()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.jump_to_pinned_message(message_id, cx);
+                                if let Some(key) = this.pinned_key(chat_id) {
+                                    this.history
+                                        .pinned_cursor
+                                        .insert(key, (index + 1) % count.max(1));
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::Pin)
+                                    .size(px(16.))
+                                    .flex_none()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(text),
+                    )
+                })
                 .child(right)
                 .into_any_element(),
         )
     }
 
-    /// The pinned bar's list (Telegram Desktop's pinned-messages section,
-    /// as a panel): every pinned message, newest first; a click jumps
-    /// there. The footer unpins all, or for readers hides the bar.
+    /// The list shares the pin disclosure's header area and scrolls within
+    /// a bounded portion of the reader's workspace.
     pub(in crate::ui) fn pinned_list_panel(
         &self,
         chat_id: ChatId,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let panel = self.history.pinned_list_open.as_ref()?;
         let session = self.session()?;
         let list = session.pinned_list(chat_id);
         let newest = list.first()?.id;
@@ -297,19 +330,30 @@ impl QuillApp {
             .chats
             .get(&chat_id.0)
             .is_some_and(|chat| chat.can_pin_messages());
-        let hover = cx.theme().accent;
+        let height = panel.height.clone();
+        // The viewport was measured after subtracting this panel. Add it
+        // back to retain the cap when the window or another bar resizes.
+        let readable = self.history.viewport.get()?.readable.size.height;
+        let limit = (readable + height.get()) * PINNED_PANEL_VIEWPORT_SHARE;
+        let body_limit = (limit - px(PINNED_PANEL_HEADER_HEIGHT + 1.)).max(px(0.));
         let now = quill::local_time::civil_local(quill::local_time::now_unix());
+        let owner = self.scoped_app(cx);
         let rows = list.iter().enumerate().map(|(index, message)| {
-            let message_id = message.id;
+            let id = message.id;
+            let preview = super::search_ui::one_line_preview(&effective_preview(message));
             let row = div()
-                .id(("pinned-list-row", message_id.0 as u64))
+                .id(("pinned-list-row", id.0 as u64))
                 .flex()
+                .flex_none()
                 .flex_col()
                 .px_3()
                 .py_1p5()
                 .rounded_md()
-                .cursor_pointer()
-                .hover(|style| style.bg(hover))
+                .pressable(cx.theme())
+                .role(gpui_kit::Role::Button)
+                .aria_label(preview.clone())
+                .tab_index(0)
+                .test_support()
                 .child(
                     div()
                         .text_xs()
@@ -319,93 +363,84 @@ impl QuillApp {
                             &now,
                         )),
                 )
-                .child(div().text_sm().truncate().text_color(text_primary()).child(
-                    super::bidi_line::one_line_plain(super::search_ui::one_line_preview(
-                        &effective_preview(message),
-                    )),
-                ))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.jump_to_pinned_message(message_id, cx);
-                    if let Some(key) = this.pinned_key(chat_id) {
-                        this.history.pinned_cursor.insert(key, index);
-                    }
-                    this.set_pinned_list_open(chat_id, false);
-                    cx.notify();
+                .child(pinned_preview(&preview))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.choose_pinned_message(chat_id, id, index, window, cx)
                 }));
-            // Telegram Desktop's "Go To Message" on a pinned row.
             if !quill::go_to_message::go_to_message_offered(
                 quill::go_to_message::MessageListContext::Pinned,
-                message_id,
+                id,
                 message.pending(),
             ) {
                 return row.into_any_element();
             }
-            let owner = cx.entity().downgrade();
+            let owner = owner.clone();
             row.context_menu(move |menu, _, _| {
                 let owner = owner.clone();
                 menu.item(
-                    gpui_kit::component::menu::PopupMenuItem::new(tr(keys::Q_CHAT_GO_TO_MESSAGE))
+                    PopupMenuItem::new(tr(keys::Q_CHAT_GO_TO_MESSAGE))
                         .icon(gpui_kit::assets::IconName::MessageSquare)
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             let _ = owner.update(cx, |this, cx| {
-                                this.jump_to_pinned_message(message_id, cx);
-                                if let Some(key) = this.pinned_key(chat_id) {
-                                    this.history.pinned_cursor.insert(key, index);
-                                }
-                                this.set_pinned_list_open(chat_id, false);
-                                cx.notify();
+                                this.choose_pinned_message(chat_id, id, index, window, cx);
                             });
                         }),
                 )
             })
             .into_any_element()
         });
-        let noun = if count == 1 { "message" } else { "messages" };
-        let footer = if can_pin {
-            ghost_text_button(
-                "pinned-list-unpin-all",
-                trn(keys::PINNED_UNPIN_ALL, count),
-                cx.listener(move |this, _, window, cx| {
-                    let app = this.scoped_app(cx);
-                    confirm(
-                        window,
-                        cx,
-                        quill::selection_pin::UNPIN_ALL_QUESTION,
-                        tr(keys::CONTEXT_UNPIN_FROM_TOP),
-                        move |cx| {
-                            let _ = app.update(cx, |this, cx| {
-                                this.set_pinned_list_open(chat_id, false);
-                                this.unpin_all_messages(chat_id, cx);
-                            });
-                        },
-                    );
-                }),
-            )
-        } else {
-            ghost_text_button(
-                "pinned-list-hide",
-                tr(keys::PINNED_HIDE_ALL),
-                cx.listener(move |this, _, window, cx| {
-                    let app = this.scoped_app(cx);
-                    confirm_hide_pinned(window, cx, app, chat_id, newest);
-                }),
-            )
-        };
+        let title = tr_with(
+            keys::Q_CHAT_PINNED_MESSAGES_COUNT,
+            &[("count", &count.to_string())],
+        );
         Some(
             div()
                 .id("pinned-list-panel")
                 .flex()
+                .flex_none()
                 .flex_col()
-                .bg(bg_canvas())
+                .max_h(limit)
+                .overflow_hidden()
+                .bg(cx.theme().background)
                 .map(|this| self.bar_frame(this, BarLine::Under, cx))
+                .on_prepaint(move |bounds, _, _| height.set(bounds.size.height))
+                .test_support()
                 .child(
                     div()
+                        .flex_row_dir(cx)
+                        .items_center()
+                        .flex_none()
+                        .gap_1()
                         .px_3()
-                        .pt_2()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(accent())
-                        .child(format!("{count} pinned {noun}")),
+                        .h(px(PINNED_PANEL_HEADER_HEIGHT))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_medium()
+                                .child(title),
+                        )
+                        .child(pinned_list_more(
+                            owner.clone(),
+                            chat_id,
+                            newest,
+                            count,
+                            can_pin,
+                            self.history.pinned_actions_trigger.clone(),
+                        ))
+                        .child(
+                            Button::new("pinned-list-close")
+                                .icon(gpui_kit::assets::IconName::X)
+                                .ghost()
+                                .small()
+                                .tooltip(tr(keys::Q_CHAT_CLOSE_PINNED_MESSAGES))
+                                .accessibility_label(tr(keys::Q_CHAT_CLOSE_PINNED_MESSAGES))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dismiss_pinned_list(window, cx)
+                                })),
+                        ),
                 )
                 .child(
                     div()
@@ -413,14 +448,34 @@ impl QuillApp {
                         .flex()
                         .flex_col()
                         .px_1()
-                        .py_1()
-                        .max_h(px(280.))
+                        .max_h(body_limit)
                         .overflow_y_scroll()
+                        .track_scroll(&panel.scroll)
+                        .test_support()
                         .children(rows),
                 )
-                .child(div().flex().justify_center().pb_1().child(footer))
                 .into_any_element(),
         )
+    }
+
+    fn choose_pinned_message(
+        &mut self,
+        chat_id: ChatId,
+        message_id: MessageId,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pinned_list_open_for(chat_id) {
+            return;
+        }
+        self.jump_to_pinned_message(message_id, cx);
+        if let Some(key) = self.pinned_key(chat_id) {
+            self.history.pinned_cursor.insert(key, index);
+        }
+        self.set_pinned_list_open(chat_id, false);
+        self.focus_opened_chat(window, cx);
+        cx.notify();
     }
 
     pub(in crate::ui) fn jump_to_replied_message(
@@ -444,6 +499,68 @@ impl QuillApp {
         }
         cx.notify();
     }
+}
+
+/// Secondary actions for the active chat's pinned panel.
+fn pinned_list_more(
+    owner: crate::ui::chat_window::ScopedApp,
+    chat_id: ChatId,
+    newest: MessageId,
+    count: usize,
+    can_pin: bool,
+    trigger: FocusHandle,
+) -> impl IntoElement {
+    Button::new("pinned-list-more")
+        .icon(gpui_kit::assets::IconName::Ellipsis)
+        .ghost()
+        .small()
+        .tooltip(tr(keys::Q_CHAT_PINNED_MESSAGES_ACTIONS))
+        .accessibility_label(tr(keys::Q_CHAT_PINNED_MESSAGES_ACTIONS))
+        .track_focus(&trigger)
+        .dropdown_menu(move |menu, _, _| {
+            let menu = menu.action_context(trigger.clone());
+            let owner = owner.clone();
+            let trigger = trigger.clone();
+            if can_pin {
+                menu.item(
+                    PopupMenuItem::new(trn(keys::PINNED_UNPIN_ALL, count))
+                        .danger()
+                        .on_click(move |_, window, cx| {
+                            let owner = owner.clone();
+                            window.focus(&trigger, cx);
+                            confirm(
+                                window,
+                                cx,
+                                quill::selection_pin::UNPIN_ALL_QUESTION,
+                                tr(keys::CONTEXT_UNPIN_FROM_TOP),
+                                move |cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        let can_pin = this
+                                            .session()
+                                            .and_then(|session| session.chats.get(&chat_id.0))
+                                            .is_some_and(|chat| chat.can_pin_messages());
+                                        if this.open_chat_id() != Some(chat_id)
+                                            || !this.pinned_list_open_for(chat_id)
+                                            || !can_pin
+                                        {
+                                            return;
+                                        }
+                                        this.set_pinned_list_open(chat_id, false);
+                                        this.unpin_all_messages(chat_id, cx);
+                                    });
+                                },
+                            );
+                        }),
+                )
+            } else {
+                menu.item(PopupMenuItem::new(tr(keys::PINNED_HIDE_ALL)).on_click(
+                    move |_, window, cx| {
+                        window.focus(&trigger, cx);
+                        confirm_hide_pinned(window, cx, owner.clone(), chat_id, newest);
+                    },
+                ))
+            }
+        })
 }
 
 /// The pinned bar's close button for a lone pin: unpins it, or for readers
@@ -495,6 +612,7 @@ fn pinned_bar_list_button(
     open: bool,
     chat_id: ChatId,
     count: usize,
+    focus: &FocusHandle,
     cx: &mut Context<QuillApp>,
 ) -> AnyElement {
     let count = count.to_string();
@@ -506,6 +624,7 @@ fn pinned_bar_list_button(
         .small()
         .selected(open)
         .aria_expanded(open)
+        .track_focus(focus)
         .tooltip(tr(keys::Q_CHAT_PINNED_MESSAGES))
         .accessibility_label(label)
         .on_click(cx.listener(move |this, _, _, cx| {

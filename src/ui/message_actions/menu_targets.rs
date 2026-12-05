@@ -26,10 +26,12 @@ impl QuillApp {
                 .menu
                 .row()
                 .is_some_and(|menu| !session.chats.contains_key(&menu.chat_id.0));
-        let list_elsewhere = self.history.pinned_list_open.as_ref().is_some_and(|key| {
-            Some(key.chat) != session.open_chat_id() || key.account != session.account
+        let list_gone = self.history.pinned_list_open.as_ref().is_some_and(|panel| {
+            Some(panel.owner.chat) != session.open_chat_id()
+                || panel.owner.account != session.account
+                || session.pinned_list(panel.owner.chat).len() < 2
         });
-        if list_elsewhere {
+        if list_gone {
             self.history.pinned_list_open = None;
         }
         if message_gone {

@@ -9,6 +9,13 @@ use quill::ids::MessageId;
 use quill::ids::{AccountChat, ChatId};
 use std::collections::HashMap;
 
+/// The pinned panel and the measurements that belong to its open lifetime.
+pub(super) struct OpenPinnedList {
+    pub(super) owner: AccountChat,
+    pub(super) height: std::rc::Rc<std::cell::Cell<Pixels>>,
+    pub(super) scroll: ScrollHandle,
+}
+
 /// A place the reader asked the history to go that may have to wait for
 /// pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,7 +213,9 @@ pub(crate) struct HistoryUi {
     pub(super) hidden_pinned: HashMap<AccountChat, MessageId>,
     /// The chat whose pinned-messages list is open (the bar's list
     /// button); another chat's bar shows it closed.
-    pub(super) pinned_list_open: Option<AccountChat>,
+    pub(super) pinned_list_open: Option<OpenPinnedList>,
+    pub(super) pinned_list_trigger: FocusHandle,
+    pub(super) pinned_actions_trigger: FocusHandle,
     /// Middle-click autoscroll over the history (`autoscroll_ui`).
     pub(super) autoscroll: super::autoscroll_ui::AutoscrollUi,
     /// Smooth reveal of a bot's streaming reply (`bot_stream`).
@@ -325,6 +334,8 @@ impl HistoryUi {
             pinned_cursor: HashMap::new(),
             hidden_pinned: HashMap::new(),
             pinned_list_open: None,
+            pinned_list_trigger: cx.focus_handle(),
+            pinned_actions_trigger: cx.focus_handle(),
             autoscroll: Default::default(),
             stream_reveal: Default::default(),
             vanishing: Default::default(),

@@ -681,6 +681,15 @@ impl QuillApp {
                     Err(_) => StatusNote::error(tr(keys::Q_CHAT_COULD_NOT_UNPIN_ALL)),
                 },
             );
+        } else if let Some(session) = self.demo_session.as_ref() {
+            let ids: Vec<_> = session
+                .pinned_list(chat_id)
+                .iter()
+                .map(|message| message.id)
+                .collect();
+            for id in ids {
+                self.apply_demo_pin_toggle(chat_id, id);
+            }
         } else {
             self.set_note(StatusNote::silent(tr(keys::Q_CHAT_NO_LIVE_CONNECTION)));
         }

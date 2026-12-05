@@ -432,6 +432,8 @@
 "qll_chat_pinned_message" = "Pinned message #{count_index}";
 "qll_chat_pinned_messages" = "Pinned messages";
 "qll_chat_pinned_messages_count" = "Pinned messages ({count})";
+"qll_chat_pinned_messages_actions" = "Pinned message actions";
+"qll_chat_close_pinned_messages" = "Close pinned messages";
 "qll_chat_playing_a_game" = "playing a game";
 "qll_chat_poll_stats" = "Poll Stats";
 "qll_chat_polls_are_restricted_here" = "Polls are restricted here";

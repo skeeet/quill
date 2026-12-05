@@ -305,6 +305,13 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
         |app| app.chat_search_is_open(),
         |app, window, cx| app.close_chat_search_ui(window, cx)
     ),
+    layer!(
+        "pinned-list",
+        |app| app
+            .open_chat_id()
+            .is_some_and(|chat| app.pinned_list_open_for(chat)),
+        |app, window, cx| app.dismiss_pinned_list(window, cx)
+    ),
     layer!("search", |app| app.search_is_open(), |app, window, cx| {
         let query = app.search_ui.input.read(cx).value().to_string();
         if query.trim().is_empty() {
@@ -464,6 +471,7 @@ pub(super) static WINDOW_LAYERS: &[&str] = &[
     "reply-panels",
     "forward-picker",
     "chat-search",
+    "pinned-list",
     "selection-mode",
     "pending-reply",
     "pending-edit",

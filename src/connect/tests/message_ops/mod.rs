@@ -725,3 +725,36 @@ fn driver_send_snapshot_carries_quote() {
     assert_eq!(v["reply_to"]["quote"]["position"], 6);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn unpin_all_submits_one_request_for_its_chat() {
+    let (dir, prepared) = prepared_tmp(&MemorySecretStore::new());
+    let sink: Arc<dyn DiagnosticSink> = Arc::new(MemorySink::new());
+    let sender = Arc::new(RecordingSender::new());
+    let mut driver = ConnectDriver::new(
+        Session::new(AccountKey::primary(), sink.clone()),
+        sender.clone(),
+        test_credentials(),
+        prepared,
+    );
+    let seq = AtomicU64::new(0);
+    seed_ready_alice(&mut driver, &seq, &sink);
+    let before = sender.snapshot().len();
+
+    let chat = ChatId(7);
+    let result = driver.unpin_all_chat_messages(chat);
+    assert!(result.is_ok(), "{result:?}");
+    let added: Vec<Value> = sender
+        .snapshot()
+        .iter()
+        .skip(before)
+        .filter_map(|json| serde_json::from_str(json).ok())
+        .collect();
+    assert_eq!(added.len(), 1);
+    assert!(added.first().is_some_and(|request| {
+        request.get("@type").and_then(Value::as_str) == Some("unpinAllChatMessages")
+            && request.get("chat_id").and_then(Value::as_i64) == Some(chat.0)
+    }));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
