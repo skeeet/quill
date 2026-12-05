@@ -449,3 +449,94 @@ fn pinned_banner_stays_one_line_and_jumps_clear_of_header(cx: &mut TestAppContex
         });
     }
 }
+
+#[gpui_kit::test]
+fn classic_wide_chat_uses_one_reading_column_without_losing_anchor(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-classic-reading-column");
+    for density in [Density::Standard, Density::Compact] {
+        let (app, mut vcx) = open(cx, 1_080, 1_079);
+        app.update_in(&mut vcx, |app, window, cx| {
+            app.set_appearance(cx, |appearance| {
+                appearance.layout = LayoutStyle::Classic;
+                appearance.density = density;
+                appearance.adaptive_for_wide = false;
+            });
+            app.composer.update(cx, |input, cx| input.focus(window, cx));
+        });
+        frames(&mut vcx);
+        vcx.simulate_input("draft across width changes");
+        app.update(&mut vcx, |app, cx| {
+            app.history.scroller.update(cx, |scroller, cx| {
+                scroller.scroll_to_item(25, cx);
+            });
+        });
+        frames(&mut vcx);
+        let anchor = |vcx: &VisualTestContext| {
+            app.read_with(vcx, |app, cx| {
+                let (index, _) = app.history.scroller.read(cx).top_anchor()?;
+                app.history.rows.get(index)?.first_id()
+            })
+        };
+        let original = anchor(&vcx);
+        assert!(original.is_some());
+
+        for (width, inspector) in [(970., false), (1620., false), (1620., true), (970., false)] {
+            vcx.simulate_resize(size(px(width), px(700.)));
+            frames(&mut vcx);
+            let open = app.read_with(&vcx, |app, _| app.info_panel_open());
+            if open != inspector {
+                vcx.update(|window, cx| window.click("chat-info-toggle", cx));
+                frames(&mut vcx);
+            }
+            let view = viewport(&app, &mut vcx);
+            let expected = view.full.size.width.min(px(760.));
+            assert!(
+                (view.readable.size.width - expected).abs() <= px(1.),
+                "{density:?}, width {width}, inspector {inspector}: {view:?}"
+            );
+            let composer = vcx.update(|window, _| window.find("composer-input-row").bounds());
+            assert!((composer.left() - view.readable.left() - px(12.)).abs() <= px(1.));
+            assert!((composer.right() - view.readable.right() + px(12.)).abs() <= px(1.));
+            assert_eq!(anchor(&vcx), original);
+            assert_eq!(
+                app.read_with(&vcx, |app, cx| app.composer.read(cx).value()),
+                "draft across width changes"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn classic_wide_chat_uses_one_reading_column_without_changing_adaptive_or_floating(
+    cx: &mut TestAppContext,
+) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-classic-adaptive-column");
+    let (app, mut vcx) = open(cx, 1_080, 1_079);
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| {
+            appearance.layout = LayoutStyle::Classic;
+            appearance.adaptive_for_wide = true;
+        });
+    });
+    frames(&mut vcx);
+    let current = viewport(&app, &mut vcx);
+    let list = px(1100.) - current.full.size.width;
+    for (pane, adaptive) in [(879., false), (880., true), (1140., true)] {
+        vcx.simulate_resize(size(list + px(pane), px(700.)));
+        frames(&mut vcx);
+        assert_eq!(app.read_with(&vcx, |app, _| app.chat_wide()), adaptive);
+        let view = viewport(&app, &mut vcx);
+        assert!((view.full.size.width - px(pane)).abs() <= px(0.5));
+        let expected = if adaptive { pane } else { 760. };
+        assert!((view.readable.size.width - px(expected)).abs() <= px(1.));
+    }
+
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| appearance.layout = LayoutStyle::Floating);
+    });
+    frames(&mut vcx);
+    let view = viewport(&app, &mut vcx);
+    assert!((view.readable.size.width - px(696.)).abs() <= px(1.));
+    assert!(!app.read_with(&vcx, |app, _| app.chat_wide()));
+}

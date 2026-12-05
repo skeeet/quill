@@ -76,7 +76,7 @@ impl QuillApp {
         match self.conversation_frame() {
             // The floating column draws the stage around its history.
             ConversationFrame::Floating(_) => slot,
-            ConversationFrame::Stacked => {
+            ConversationFrame::Stacked { .. } => {
                 self.slices.window.chat_switch.draw(slot, &CHAT_SWITCH, now)
             }
         }

@@ -35,7 +35,7 @@ impl QuillApp {
                 let history = self.history_pane(mode, forum_on_screen, cx);
                 let dust = self.vanish_overlay(cx);
                 let (calls, strips) = match frame {
-                    ConversationFrame::Stacked => (self.call_rows(cx), self.strip_rows(cx)),
+                    ConversationFrame::Stacked { .. } => (self.call_rows(cx), self.strip_rows(cx)),
                     ConversationFrame::Floating(_) => (Vec::new(), Vec::new()),
                 };
                 div()
@@ -58,7 +58,7 @@ impl QuillApp {
                 // there is something besides the strips.
                 let (strips, card) = match frame {
                     ConversationFrame::Floating(_) => (self.strip_rows(cx), !rows.is_empty()),
-                    ConversationFrame::Stacked => (Vec::new(), false),
+                    ConversationFrame::Stacked { .. } => (Vec::new(), false),
                 };
                 div()
                     .when(card, |this| self.stack_card(this, cx))
@@ -240,6 +240,14 @@ impl QuillApp {
 
     /// The composer with its bars, popups and input row.
     fn composer_block(&mut self, mode: PaneMode, cx: &mut Context<Self>) -> AnyElement {
+        let (left, right) = match self.conversation_frame() {
+            ConversationFrame::Stacked { insets, .. } => (
+                insets.left + px(self.classic_left_tabs_width()),
+                insets.right,
+            ),
+            ConversationFrame::Floating(_) => (px(0.), px(0.)),
+        };
+        let padding = px(crate::ui::chat_wide_ui::ROW_INSET);
         // B4: `chatPermissions.can_send_polls` (schema 1.8.67 line 1070)
         // gates the Poll composer entry; absent permissions = unknown =
         // allowed.
@@ -275,7 +283,7 @@ impl QuillApp {
                 this.child(
                     div()
                         .absolute()
-                        .left(px(8.))
+                        .left(left + px(8.))
                         .bottom(relative(1.))
                         .pb_1()
                         .child(panel),
@@ -296,7 +304,8 @@ impl QuillApp {
                         .child(super::anim_layer::occluder(circle)),
                 )
             })
-            .px_3()
+            .pl(left + padding)
+            .pr(right + padding)
             .py(px(self.density().composer_inset_y))
             .map(|this| self.composer_frame(this, cx))
             .flex()
@@ -412,6 +421,7 @@ impl QuillApp {
             .child(
                 div()
                     .id("composer-input-row")
+                    .test_support()
                     .relative()
                     .flex()
                     .items_end()
@@ -501,7 +511,7 @@ impl QuillApp {
         // Stacked, the header and the bars head the history; floating,
         // they are the header card's (`floating_bars`).
         let (header, bars) = match self.conversation_frame() {
-            ConversationFrame::Stacked => {
+            ConversationFrame::Stacked { .. } => {
                 let (header, bars) = self.history_bars(cx);
                 (Some(header), bars)
             }

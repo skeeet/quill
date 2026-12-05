@@ -194,6 +194,19 @@ impl QuillApp {
             .map_or(0., |_| COLUMN_WIDTH + gutter)
     }
 
+    /// Reserve the same space for the lined history and its composer.
+    pub(super) fn classic_left_tabs_width(&self) -> f32 {
+        self.session()
+            .and_then(|session| {
+                let chat = session.open_chat_id()?;
+                (session.subsection_tabs_mode(chat) == SubsectionTabsMode::Left
+                    && (session.subsection_tabs_used_for(chat)
+                        || session.is_direct_messages_admin(chat)))
+                .then_some(COLUMN_WIDTH)
+            })
+            .unwrap_or(0.)
+    }
+
     /// The Left layout's column, if the open chat uses it.
     pub(super) fn subsection_tabs_column(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tabs = self

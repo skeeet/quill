@@ -1,10 +1,12 @@
-//! Where the conversation's pills and rows sit in Floating: a pure function
+//! Where the conversation's rows and bars sit: a pure function
 //! of the pane's measured width and the pills' measured heights
-//! (docs/decisions/floating-layout.md). Classic passes
-//! [`HistoryInsets::ZERO`] everywhere, so every consumer has one code path.
+//! (docs/decisions/floating-layout.md). Classic caps the normal reading column.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{AnyElement, Bounds, IntoElement, ParentElement, Pixels, Styled, div, px};
+use quill::chat_wide::{ChatLayout, is_chat_wide};
+
+const CLASSIC_READING_WIDTH: f32 = 760.;
 
 /// What the frame is computed from, in interface pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +34,7 @@ pub(in crate::ui) struct FloatingFrame {
     pub insets: HistoryInsets,
 }
 
-/// How far the history's rows keep clear of what floats over them.
+/// The readable column's insets inside the history pane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) struct HistoryInsets {
     pub top: Pixels,
@@ -42,7 +44,7 @@ pub(in crate::ui) struct HistoryInsets {
 }
 
 impl HistoryInsets {
-    /// Nothing floats over the history (Classic).
+    /// The entire history pane is readable.
     pub const ZERO: Self = Self {
         top: px(0.),
         bottom: px(0.),
@@ -61,11 +63,11 @@ impl HistoryInsets {
     }
 }
 
-/// How the rows are placed in a history pane: across it (Classic), or in
-/// a centred column at most `column` wide, `gutter` from its edges.
+/// How the rows are placed in a history pane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) enum RowColumn {
     Pane,
+    Classic { adaptive: bool },
     Centred { gutter: f32, column: f32 },
 }
 
@@ -74,6 +76,13 @@ impl RowColumn {
     pub(in crate::ui) fn width_in(self, pane: f32) -> f32 {
         match self {
             Self::Pane => pane,
+            Self::Classic { adaptive } => {
+                if is_chat_wide(adaptive, ChatLayout::for_width(pane)) {
+                    pane
+                } else {
+                    pane.min(CLASSIC_READING_WIDTH)
+                }
+            }
             Self::Centred { gutter, column } => {
                 floating_frame(FrameInput {
                     pane,
@@ -159,8 +168,11 @@ impl PaneFrame {
 /// list's place all read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) enum ConversationFrame {
-    /// Classic: the bars stack over the history, the rows run across it.
-    Stacked,
+    /// Classic: the bars stack above and below the history.
+    Stacked {
+        rows: RowColumn,
+        insets: HistoryInsets,
+    },
     /// Floating: the header and the composer float over the history.
     Floating(Pills),
 }
@@ -179,10 +191,23 @@ pub(in crate::ui) struct Pills {
 }
 
 impl ConversationFrame {
-    /// How far the history's rows keep clear of what floats over them.
+    pub(in crate::ui) fn stacked(pane: f32, adaptive: bool) -> Self {
+        let rows = RowColumn::Classic { adaptive };
+        let side = px((pane - rows.width_in(pane)) * 0.5);
+        Self::Stacked {
+            rows,
+            insets: HistoryInsets {
+                left: side,
+                right: side,
+                ..HistoryInsets::ZERO
+            },
+        }
+    }
+
+    /// The readable column's insets inside the history pane.
     pub(in crate::ui) fn insets(&self) -> HistoryInsets {
         match self {
-            Self::Stacked => HistoryInsets::ZERO,
+            Self::Stacked { insets, .. } => *insets,
             Self::Floating(pills) => pills.insets,
         }
     }
@@ -190,7 +215,7 @@ impl ConversationFrame {
     /// Where a body that is not the list sits: `None` leaves it as it is.
     pub(in crate::ui) fn pane_frame(&self) -> Option<PaneFrame> {
         match self {
-            Self::Stacked => None,
+            Self::Stacked { .. } => None,
             Self::Floating(pills) => Some(PaneFrame {
                 top: pills.insets.top,
                 bottom: pills.insets.bottom,
@@ -211,7 +236,8 @@ impl ConversationFrame {
                 gutter: f32::from(*gutter),
                 column: f32::from(*column),
             },
-            Self::Floating(Pills { column: None, .. }) | Self::Stacked => RowColumn::Pane,
+            Self::Floating(Pills { column: None, .. }) => RowColumn::Pane,
+            Self::Stacked { rows, .. } => *rows,
         }
     }
 }

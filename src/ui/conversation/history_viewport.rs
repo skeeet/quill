@@ -1,7 +1,5 @@
-//! What of the history a reader sees: the list's bounds less what floats
-//! over its rows (docs/decisions/floating-layout.md). In Classic nothing
-//! floats, so the two rectangles are equal and every reader behaves as
-//! it did.
+//! The readable history column is the list's bounds minus the column
+//! margins and, in Floating, the room taken by its bars.
 
 use super::*;
 use crate::ui::chrome::frame::HistoryInsets;
@@ -11,8 +9,8 @@ use crate::ui::chrome::frame::HistoryInsets;
 pub(in crate::ui) struct HistoryViewport {
     /// The list's bounds: pointer geometry, edge auto-scroll, the reveal.
     pub full: Bounds<Pixels>,
-    /// The list's bounds less the pills over it: what a reader can see,
-    /// for reads, landings, the date pill and paging.
+    /// The column where messages are visible, used for read receipts,
+    /// scroll destinations, date pills, and pagination.
     pub readable: Bounds<Pixels>,
 }
 

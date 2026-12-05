@@ -158,7 +158,10 @@ impl QuillApp {
     pub(in crate::ui) fn conversation_frame(&self) -> frame::ConversationFrame {
         let metrics = self.chrome_metrics();
         match metrics.look {
-            Look::Lines => frame::ConversationFrame::Stacked,
+            Look::Lines => frame::ConversationFrame::stacked(
+                f32::from(self.history.measure.get().pane()),
+                self.appearance.adaptive_for_wide,
+            ),
             Look::Cards => {
                 let (top, composer) = self.slices.window.pill_heights();
                 let placed = frame::floating_frame(frame::FrameInput {
