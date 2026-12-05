@@ -189,19 +189,18 @@ pub(super) fn unread_pill(
     dot: bool,
     muted: bool,
     ink: BadgeInk,
+    surface: Hsla,
     // 0..1 scale-in progress (1 = settled); see `quill::row_fx`.
     scale: f32,
-    cx: &App,
 ) -> AnyElement {
-    let (bg, fg) = match (ink, muted) {
-        (BadgeInk::Own, true) => (
-            cx.theme().muted_foreground.opacity(0.55),
-            Hsla::from(text_on_fill()),
-        ),
-        (BadgeInk::Own, false) => (Hsla::from(accent_strong()), Hsla::from(text_on_fill())),
-        (BadgeInk::OnFill { fill, text }, true) => (text.opacity(0.7), fill),
-        (BadgeInk::OnFill { fill, text }, false) => (text, fill),
-    };
+    let (bg, fg) = unread_badge_colors(
+        ink,
+        muted,
+        bg_badge_muted().into(),
+        accent_strong().into(),
+        text_on_fill().into(),
+        surface,
+    );
     let label = if count > 999 {
         format!("{}K", count / 1000)
     } else {

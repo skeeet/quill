@@ -186,6 +186,23 @@ impl BubbleLook {
         super::bubble_theme::outgoing_bubble_color(self.out_fill)
     }
 
+    fn bubble_fill(&self, outgoing: bool) -> Hsla {
+        if outgoing {
+            self.outgoing_fill().into()
+        } else {
+            bg_bubble_incoming().into()
+        }
+    }
+
+    pub(super) fn label_surface(&self, outgoing: bool) -> Hsla {
+        let canvas = Hsla::from(bg_canvas());
+        if self.plain {
+            canvas
+        } else {
+            canvas.blend(self.bubble_fill(outgoing))
+        }
+    }
+
     /// Text on an outgoing bubble: white, unless a light theme fill needs
     /// dark text.
     pub(crate) fn outgoing_text(&self) -> Hsla {
@@ -499,6 +516,24 @@ fn message_bubble_with_quote(
         .out_fill
         .filter(|_| row.outgoing && !look.plain && !bubbleless)
         .and_then(|fill| super::bubble_theme::gradient_layer(fill, look.joined_above));
+    let label_surface = if bubbleless {
+        bg_canvas().into()
+    } else {
+        look.label_surface(row.outgoing)
+    };
+    let gradient_label_surface = gradient.as_ref().map(|_| label_surface);
+    let sender_color = sender.as_ref().map(|_| {
+        let preferred = sender_color.unwrap_or_else(|| {
+            if look.plain {
+                look.text
+            } else if row.outgoing {
+                look.outgoing_text()
+            } else {
+                text_bright().into()
+            }
+        });
+        super::chat_theme::sender_label_color(preferred, label_surface)
+    });
     let bubble_content = component::bubble::BubbleContent::new()
         .relative()
         .children(gradient)
@@ -508,11 +543,7 @@ fn message_bubble_with_quote(
             quill::ids::MessageId(row.id as i64),
         )))
         .when(!look.plain && !bubbleless, |this| {
-            this.bg(if row.outgoing {
-                look.outgoing_fill()
-            } else {
-                bg_bubble_incoming()
-            })
+            this.bg(look.bubble_fill(row.outgoing))
         })
         .when(bubbleless, |this| {
             this.bg(gpui_kit::transparent_black()).border_0()
@@ -540,6 +571,9 @@ fn message_bubble_with_quote(
                     .text_size(look.font * 0.93)
                     .font_weight(FontWeight::SEMIBOLD)
                     .when_some(sender_color, |this, color| this.text_color(color))
+                    .when_some(gradient_label_surface, |this, surface| {
+                        this.bg(surface).rounded_sm().px_1()
+                    })
                     .when_some(sender_status, |this, status| {
                         // The status sits right after the name, which
                         // shortens first (`Message::paintFromName`).

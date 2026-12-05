@@ -61,6 +61,31 @@ pub(in crate::ui) enum BadgeInk {
     },
 }
 
+/// A badge fill and its label colour. Folder and chat counters share the palette.
+pub(in crate::ui) fn unread_badge_colors(
+    ink: BadgeInk,
+    muted: bool,
+    quiet_fill: Hsla,
+    active_fill: Hsla,
+    active_foreground: Hsla,
+    surface: Hsla,
+) -> (Hsla, Hsla) {
+    use crate::ui::chat_theme::readable_on;
+    let (fill, text) = match (ink, muted) {
+        (BadgeInk::Own, true) => (quiet_fill, active_foreground),
+        (BadgeInk::Own, false) => (active_fill, active_foreground),
+        (BadgeInk::OnFill { fill, text }, true) => (text.opacity(0.7), fill),
+        (BadgeInk::OnFill { fill, text }, false) => (text, fill),
+    };
+    // Resolve the fill over the host once so the foreground keeps its
+    // contrast even when the list is laid over glass or a selection tint.
+    let fill = surface.blend(readable_on(fill, surface, 3.0));
+    (
+        fill,
+        readable_on(text, fill, quill::theme_colorize::WCAG_AA),
+    )
+}
+
 /// A chat row's colours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) struct RowInk {

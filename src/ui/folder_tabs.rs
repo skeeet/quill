@@ -4,7 +4,7 @@
 #![deny(clippy::indexing_slicing)]
 
 use super::app::{ChatListFilter, QuillApp};
-use super::chat_theme::{accent_strong, text_on_fill};
+use super::chat_theme::{accent_strong, bg_badge_muted, text_on_fill};
 use super::folder_glyphs::folder_glyph;
 use super::folder_tabs_drag::folder_tab_drag;
 use super::folder_tabs_fit::{FADE_WIDTH, FadeEdges, RevealKey, fade_edges, needs_reveal};
@@ -118,18 +118,47 @@ pub(super) fn selected_slot(
     slots.iter().position(|s| s.kind == wanted).unwrap_or(0)
 }
 
+pub(super) fn folder_badge_colors(
+    on_accent: bool,
+    muted: bool,
+    quiet_fill: Hsla,
+    surface: Hsla,
+    active: Hsla,
+    on_active: Hsla,
+) -> (Hsla, Hsla) {
+    use super::chat_row::{BadgeInk, unread_badge_colors};
+    let ink = if on_accent {
+        BadgeInk::OnFill {
+            fill: active,
+            text: on_active,
+        }
+    } else {
+        BadgeInk::Own
+    };
+    unread_badge_colors(
+        ink,
+        muted && !on_accent,
+        quiet_fill,
+        active,
+        on_active,
+        if on_accent { active } else { surface },
+    )
+}
+
 /// The unread-chats counter on a folder tab: accent when something unmuted
 /// is unread, muted gray when every counted chat is muted. On the solid
 /// accent pill of the selected tab it inverts, or it would vanish into it.
 fn folder_badge_pill(badge: FolderBadge, on_accent: bool, cx: &App) -> AnyElement {
-    let (bg, fg) = match (on_accent, badge.muted) {
-        (true, _) => (Hsla::from(text_on_fill()), Hsla::from(accent_strong())),
-        (false, true) => (
-            cx.theme().muted_foreground.opacity(0.55),
-            Hsla::from(text_on_fill()),
-        ),
-        (false, false) => (Hsla::from(accent_strong()), Hsla::from(text_on_fill())),
-    };
+    let active = accent_strong().into();
+    let on_active = text_on_fill().into();
+    let (bg, fg) = folder_badge_colors(
+        on_accent,
+        badge.muted,
+        bg_badge_muted().into(),
+        cx.theme().sidebar,
+        active,
+        on_active,
+    );
     let label = if badge.count > 999 {
         format!("{}K", badge.count / 1000)
     } else {

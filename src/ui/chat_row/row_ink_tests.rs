@@ -127,3 +127,92 @@ fn the_solid_row_is_readable_in_every_theme_and_accent() {
         );
     }
 }
+
+#[test]
+fn muted_unread_count_meets_text_contrast_on_list_surfaces() {
+    use super::unread_badge_colors;
+    use crate::ui::folder_tabs::folder_badge_colors;
+    use gpui_kit::rgb;
+
+    let mut examples = themes();
+    let mut high_contrast = ThemeColor::dark().as_ref().clone();
+    high_contrast.sidebar = rgb(0x000000).into();
+    high_contrast.muted_foreground = rgb(0xd9d9d9).into();
+    high_contrast.primary_foreground = rgb(0xffffff).into();
+    examples.push(("high contrast".into(), high_contrast));
+    let mut custom = ThemeColor::light().as_ref().clone();
+    custom.sidebar = rgb(0xe2dcd5).into();
+    custom.muted_foreground = rgb(0xc6bcb2).into();
+    custom.primary = rgb(0xa39688).into();
+    custom.primary_foreground = rgb(0xe4ded7).into();
+    examples.push(("custom low contrast".into(), custom));
+
+    let mut failures = Vec::new();
+    for (name, theme) in examples {
+        let muted = theme.muted_foreground;
+        let active = theme.primary;
+        let on_active = theme.primary_foreground;
+        let selected = RowInk::of(true, SelectedRow::Solid, theme.sidebar, muted, &theme);
+        let tinted = over(theme.primary.opacity(0.25), theme.sidebar);
+        let colors =
+            |ink, surface| unread_badge_colors(ink, true, muted, active, on_active, surface);
+        for (context, parent, (badge, text)) in [
+            ("chat", theme.sidebar, colors(BadgeInk::Own, theme.sidebar)),
+            (
+                "selected Classic chat",
+                tinted,
+                colors(BadgeInk::Own, tinted),
+            ),
+            (
+                "selected Floating chat",
+                selected.fill,
+                colors(selected.badges, selected.fill),
+            ),
+            (
+                "folder",
+                theme.sidebar,
+                folder_badge_colors(false, true, muted, theme.sidebar, active, on_active),
+            ),
+            (
+                "selected folder",
+                active,
+                folder_badge_colors(true, true, muted, theme.sidebar, active, on_active),
+            ),
+        ] {
+            let bg = over(badge, parent);
+            let contrast = ratio(text, bg);
+            let boundary = ratio(bg, parent);
+            if contrast < 4.5 || boundary < 3.0 {
+                failures.push(format!(
+                    "{name} {context}: text {contrast:.2}, fill {boundary:.2}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
+fn sender_label_meets_text_contrast_on_bubble_surface() {
+    use crate::ui::chat_theme::sender_label_color;
+    use gpui_kit::rgb;
+
+    let mut failures = Vec::new();
+    for (name, surface, foreground) in [
+        ("light", 0xeaeef2, 0xbc8b35),
+        ("dark", 0x2d333b, 0x867a76),
+        ("high contrast", 0x1a1a1a, 0xffc960),
+        ("custom saturated", 0x9e1717, 0xd65a54),
+        ("custom quiet", 0xa6a192, 0xb2a890),
+    ] {
+        let bg = rgb(surface).into();
+        let preferred: Hsla = rgb(foreground).into();
+        for (location, surface) in [("bubble", bg), ("quote", over(preferred.opacity(0.1), bg))] {
+            let contrast = ratio(sender_label_color(preferred, surface), surface);
+            if contrast < 4.5 {
+                failures.push(format!("{name} {location}: {contrast:.2}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}

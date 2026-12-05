@@ -65,7 +65,7 @@ impl QuillApp {
                         chrome.reply_header.clone(),
                         chrome.forward_header.clone(),
                         chrome.via_bot.clone(),
-                        first.is_outgoing && !look.plain,
+                        look,
                         session,
                         files,
                         &shared.media_roots,

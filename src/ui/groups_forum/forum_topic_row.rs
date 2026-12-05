@@ -65,13 +65,17 @@ impl QuillApp {
             ("forum-topic-unread", topic_id as u64).into(),
             topic.is_pinned,
             crate::ui::chat_row::BadgeInk::Own,
+            if selected {
+                cx.theme().sidebar.blend(cx.theme().primary.opacity(0.25))
+            } else {
+                cx.theme().sidebar
+            },
             muted_fg,
             muted,
             unread_indicator(badge, has_mentions),
             has_reactions,
             has_mentions,
             1.,
-            cx,
         );
         let label = if draft_reply.is_some() {
             tr_with(

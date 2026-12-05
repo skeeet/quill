@@ -63,6 +63,14 @@ Use the resolved GPUI Kit theme and the corresponding Quill roles. [Palette mapp
 - **Current.** Folder and group actions use the kit's icon set. Folder glyphs map to known kit icons in [folder_glyphs.rs](../src/ui/folder_glyphs.rs). **Rule.** Keep optical size consistent within each toolbar. Use a named button and a tooltip when the icon carries the action alone. Provide text for scope changes and ambiguous commands.
 - **Rule.** At intended size, require 4.5:1 for small essential text and 3:1 against adjacent colors for app-drawn graphics needed to identify a control or its state. Measure composited foreground and background, including hover and selected states where they change the pairing. Verify badge and sender-name pairs under [DS-02](superpowers/plans/2026-12-04-quill-ux-design-system.md#ds-02--make-essential-text-and-indicators-readable--p1). [Apple HIG · Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) · [W3C · Non-text Contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html).
 
+| Contrast check | Measured states | Headless result |
+| --- | --- | --- |
+| Unread counters and manual unread dot | Built-in palettes and accent variants, high-contrast and custom samples. Chat at rest, selected Classic and Floating, folder at rest and selected. | Count text ≥ 4.5:1 and fill ≥ 3:1 after compositing. Chat and folder counters share [badge colors](../src/ui/chat_row/row_ink.rs). |
+| Sender names | Light, dark, high-contrast and custom bubble and quote fills. | Text ≥ 4.5:1. [Text color resolution](../src/ui/chat_theme.rs) preserves readable colors. A [quote](../src/ui/bubble_header.rs) retains the peer accent for its border and tint. Names over a message gradient use a solid local fill. |
+
+Check arbitrary wallpapers behind plain messages, glass reflections, and transitional frames during visual verification. The tests measure settled colors on the documented surfaces.
+
+
 ## Component contracts
 
 | Family and current owner | Anatomy and variants | Interaction and content rules |

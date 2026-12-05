@@ -114,7 +114,7 @@ pub(in crate::ui) fn session_history_row(
         reply_header,
         forward_header,
         via_bot,
-        on_fill,
+        look,
         session,
         files,
         media_roots,

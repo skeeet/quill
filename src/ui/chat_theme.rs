@@ -400,6 +400,39 @@ pub fn scrim() -> Rgba {
     pick_a(0x000000e6, 0x000000e6, None)
 }
 
+/// Keep a readable colour on its actual opaque surface, including any
+/// alpha in the preferred colour. Move its lightness before changing hue.
+pub(super) fn readable_on(
+    preferred: gpui_kit::Hsla,
+    surface: gpui_kit::Hsla,
+    minimum: f64,
+) -> gpui_kit::Hsla {
+    use quill::theme_colorize::{contrast, readable};
+    let foreground = u32::from(Rgba::from(surface.blend(preferred))) >> 8;
+    let background = u32::from(Rgba::from(surface)) >> 8;
+    // Allow for rounding when converting back to the renderer's channels.
+    let target = minimum + 0.04;
+    if contrast(foreground, background) >= target {
+        return preferred;
+    }
+    let corrected = readable(foreground, background, target);
+    if contrast(corrected, background) >= minimum {
+        return hex(corrected).into();
+    }
+    // HSL lightness alone can choose the weaker endpoint on saturated
+    // surfaces. Resolve that case against the actual luminance.
+    let black = contrast(0, background);
+    let white = contrast(0xffffff, background);
+    hex(if black >= white { 0 } else { 0xffffff }).into()
+}
+
+pub(super) fn sender_label_color(
+    preferred: gpui_kit::Hsla,
+    surface: gpui_kit::Hsla,
+) -> gpui_kit::Hsla {
+    readable_on(preferred, surface, quill::theme_colorize::WCAG_AA)
+}
+
 /// A user's name color for `accent_color_id`: the seven built-ins (red,
 /// orange, violet, green, cyan, blue, pink) tuned per mode for legibility,
 /// or the server palette's colors for ids 7+ (`updateAccentColors`), else

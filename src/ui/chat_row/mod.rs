@@ -459,13 +459,13 @@ pub(super) fn session_chat_row(
         ("unread-pill", id.0 as u64).into(),
         pinned_here(chat, archived),
         ink.badges,
+        cx.theme().sidebar.blend(ink.fill),
         muted_fg,
         badge_muted,
         unread_indicator,
         has_reactions,
         has_mentions,
         fx.badge,
-        cx,
     )
     .into_any_element();
     let (forum_badges, plain_badges) = if forum.is_some() {
@@ -975,7 +975,7 @@ pub(in crate::ui) use folder_tag_context::FolderTagContext;
 mod promoted_demo;
 mod row_ink;
 pub(in crate::ui) use row_ink::{
-    BadgeInk, RowInk, open_row_hover_fill, tinted_open_row_hover_fill,
+    BadgeInk, RowInk, open_row_hover_fill, tinted_open_row_hover_fill, unread_badge_colors,
 };
 mod selected_fg;
 pub(crate) use selected_fg::selected_secondary_fg;

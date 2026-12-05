@@ -13,16 +13,19 @@ pub(in crate::ui) fn row_header(
     reply_header: Option<quill::state::ReplyHeader>,
     forward_header: Option<quill::state::ForwardHeader>,
     via_bot: Option<String>,
-    on_fill: bool,
+    look: BubbleLook,
     session: Option<&Session>,
     files: &quill::state::FileMap,
     media_roots: &[PathBuf],
     cx: &mut Context<QuillApp>,
 ) -> Option<AnyElement> {
+    let on_fill = message.is_outgoing && !look.plain;
+    let surface = look.label_surface(message.is_outgoing);
+    let gradient = on_fill && look.out_fill.is_some_and(|fill| fill.is_gradient());
     let quote = reply_header.map(|header| {
         let thumb = QuillApp::reply_thumb_path(&header, files, media_roots);
         let pattern = QuillApp::reply_pattern_path(&header, session, files, media_roots);
-        reply_header_strip(message.id, header, thumb, pattern, on_fill, cx)
+        reply_header_strip(message.id, header, thumb, pattern, on_fill, surface, cx)
     });
     let has_forward = forward_header.is_some();
     let forward_strip = forward_header.map(|header| {
@@ -38,7 +41,16 @@ pub(in crate::ui) fn row_header(
                 )],
             )
         });
-        forward_header_line(message.id, header, via_bot.clone(), original, on_fill, cx)
+        forward_header_line(
+            message.id,
+            header,
+            via_bot.clone(),
+            original,
+            on_fill,
+            surface,
+            gradient,
+            cx,
+        )
     });
     let via_strip = via_bot
         .filter(|_| !has_forward)

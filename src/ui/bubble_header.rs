@@ -4,6 +4,7 @@
 #![deny(clippy::indexing_slicing)]
 
 use super::app::QuillApp;
+use super::chat_theme::sender_label_color;
 use super::pressable::PressableDiv;
 use super::*;
 use crate::ui::status_note::StatusNote;
@@ -33,6 +34,7 @@ pub(super) fn reply_header_strip(
     // replied sender has one and it is downloaded.
     pattern: Option<PathBuf>,
     on_fill: bool,
+    surface: Hsla,
     cx: &mut Context<QuillApp>,
 ) -> AnyElement {
     let color = if on_fill {
@@ -43,6 +45,8 @@ pub(super) fn reply_header_strip(
             .map(super::chat_theme::peer_name_color)
             .unwrap_or_else(|| accent().into())
     };
+    let quote_fill = surface.blend(color.opacity(0.1));
+    let label_color = sender_label_color(color, quote_fill);
     let (body, muted): (Hsla, Hsla) = if on_fill {
         (
             text_on_fill().into(),
@@ -51,10 +55,13 @@ pub(super) fn reply_header_strip(
     } else {
         (text_primary().into(), text_muted().into())
     };
+    let body = sender_label_color(body, quote_fill);
+    let muted = sender_label_color(muted, quote_fill);
     let name = header.name_line();
     let story = header.story;
     let (target_chat, target_id) = (header.target_chat, header.target_id);
     let rgb = color.to_rgb();
+    let patterned = pattern.is_some();
     let pattern = pattern.map(|path| {
         let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
         (path, [channel(rgb.r), channel(rgb.g), channel(rgb.b)])
@@ -98,7 +105,7 @@ pub(super) fn reply_header_strip(
         .rounded_md()
         .border_l_2()
         .border_color(color)
-        .bg(color.opacity(0.1))
+        .bg(quote_fill)
         .when_some(pattern, |this, (path, rgb)| {
             this.child(super::reply_pattern::layer(path, rgb, header.is_quote))
         })
@@ -155,14 +162,15 @@ pub(super) fn reply_header_strip(
                                     .truncate()
                                     .text_sm()
                                     .font_semibold()
-                                    .text_color(color)
+                                    .text_color(label_color)
+                                    .when(patterned, |this| this.bg(quote_fill))
                                     .child(super::bidi_line::name_line(name)),
                             )
                             .when(header.is_quote, |this| {
                                 this.child(
                                     Icon::new(gpui_kit::assets::IconName::Quote)
                                         .size(px(12.))
-                                        .text_color(color)
+                                        .text_color(label_color)
                                         .flex_none(),
                                 )
                             }),
@@ -190,12 +198,15 @@ pub(super) fn reply_header_strip(
 
 /// The "Forwarded from <name>" line (tdesktop `lng_forwarded`): the name is
 /// bold and colored, and leads to the origin's profile, chat or post.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn forward_header_line(
     row_id: MessageId,
     header: ForwardHeader,
     via_bot: Option<String>,
     original_date: Option<String>,
     on_fill: bool,
+    surface: Hsla,
+    gradient: bool,
     cx: &mut Context<QuillApp>,
 ) -> AnyElement {
     let color: Hsla = if on_fill {
@@ -232,7 +243,7 @@ pub(super) fn forward_header_line(
     let name_el = div()
         .id(("forward-name", row_id.0 as u64))
         .font_semibold()
-        .text_color(color)
+        .text_color(sender_label_color(color, surface))
         .child(name.clone())
         .when_some(tooltip, |this, text| {
             this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
@@ -284,6 +295,7 @@ pub(super) fn forward_header_line(
         .items_baseline()
         .gap_x_1()
         .text_sm()
+        .when(gradient, |this| this.bg(surface).rounded_sm().px_1())
         .when(rtl, |this| this.flex_row_reverse())
         .when_some(label, |this, label| {
             this.child(div().text_color(muted).child(label))
