@@ -13,7 +13,11 @@ use quill::search_filters::GlobalSearchFilters;
 impl QuillApp {
     /// A menu button that reads quietly at its default and stands out once
     /// it narrows the search.
-    fn filter_menu_button(id: &'static str, label: SharedString, narrowed: bool) -> Button {
+    pub(super) fn filter_menu_button(
+        id: &'static str,
+        label: SharedString,
+        narrowed: bool,
+    ) -> Button {
         let button = Button::new(id).label(label).xsmall().dropdown_caret(true);
         if narrowed {
             button.secondary()
@@ -79,6 +83,63 @@ impl QuillApp {
                 }
                 menu
             },
+        )
+    }
+
+    /// The accessible communities supply the named scopes for global search.
+    pub(super) fn search_community_filter_menu(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let session = self.session()?;
+        let selected = session.search.search.community_filter;
+        let mut communities: Vec<_> = session
+            .groups
+            .communities
+            .iter()
+            .filter(|(_, community)| community.have_access)
+            .map(|(id, community)| (*id, community.name.clone()))
+            .collect();
+        if communities.is_empty() {
+            return None;
+        }
+        communities.sort_by_key(|(id, name)| (name.to_lowercase(), *id));
+        let all_label = tr(keys::Q_CHAT_ALL_CHATS);
+        let scope = tr(keys::Q_CHAT_SEARCH_COMMUNITY_SCOPE);
+        let title = communities
+            .iter()
+            .find(|(id, _)| Some(*id) == selected)
+            .map_or_else(
+                || all_label.into(),
+                |(_, name)| SharedString::from(name.clone()),
+            );
+        let owner = cx.entity().downgrade();
+        let set_scope = move |community| {
+            let owner = owner.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = owner.update(cx, |app, cx| app.set_search_community_filter(community, cx));
+            }
+        };
+        let accessibility_label = format!("{scope} — {title}");
+        Some(
+            Self::filter_menu_button("search-community-filter", title, selected.is_some())
+                .tooltip(scope)
+                .accessibility_label(accessibility_label)
+                .dropdown_menu(move |menu, _, _| {
+                    let menu = menu.accessibility_label(scope).scrollable(true).item(
+                        PopupMenuItem::new(all_label)
+                            .checked(selected.is_none())
+                            .on_click(set_scope(None)),
+                    );
+                    communities.iter().fold(menu, |menu, (id, name)| {
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(selected == Some(*id))
+                                .on_click(set_scope(Some(*id))),
+                        )
+                    })
+                })
+                .into_any_element(),
         )
     }
 

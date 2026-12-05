@@ -20,7 +20,7 @@ use quill::layout_style::Look;
 pub(super) fn main_title_bar(
     mode: PaneMode,
     control: Size,
-    search_open: bool,
+    search_fallback: bool,
     update: Option<AnyElement>,
     menu_bar: Option<Entity<AppMenuBar>>,
     strip: Look,
@@ -53,33 +53,21 @@ pub(super) fn main_title_bar(
                 .items_center()
                 .flex_none()
                 .when(
-                    update.is_some() || mode == PaneMode::Ready || show_cycle,
+                    update.is_some() || (mode == PaneMode::Ready && search_fallback) || show_cycle,
                     |row| actions.frame(row, cx.theme()),
                 )
                 .children(update)
-                .when(mode == PaneMode::Ready, |this| {
-                    let label = if search_open {
-                        tr(keys::Q_MISC_CLOSE_SEARCH)
-                    } else {
-                        tr(keys::Q_MISC_SEARCH)
-                    };
+                .when(mode == PaneMode::Ready && search_fallback, |this| {
+                    let label = tr(keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES);
                     this.child(
                         Button::new("search")
-                            .icon(if search_open {
-                                IconName::X
-                            } else {
-                                IconName::Search
-                            })
+                            .icon(IconName::Search)
                             .ghost()
                             .with_size(control)
                             .tooltip(label)
                             .accessibility_label(label)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if this.search_is_open() {
-                                    this.close_search_ui(window, cx);
-                                } else {
-                                    this.open_search_ui(window, cx);
-                                }
+                                this.open_search_ui(window, cx);
                             })),
                     )
                 })

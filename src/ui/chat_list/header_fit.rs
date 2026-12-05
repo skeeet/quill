@@ -127,11 +127,16 @@ impl QuillApp {
             // Recent-calls tab (server-side `searchCallMessages` history +
             // call settings).
             .child(tab(IconName::Phone, tr(keys::MENU_CALLS)))
-            .on_click(move |ix, _window, cx| {
-                let _ = weak.update(cx, |this, cx| match ix {
-                    0 => this.open_chats_tab(cx),
-                    1 => this.open_contacts_tab(cx),
-                    _ => this.open_calls_tab(cx),
+            .on_click(move |ix, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.search_is_open() {
+                        this.close_search_ui(window, cx);
+                    }
+                    match ix {
+                        0 => this.open_chats_tab(cx),
+                        1 => this.open_contacts_tab(cx),
+                        _ => this.open_calls_tab(cx),
+                    }
                 });
             })
             .into_any_element()

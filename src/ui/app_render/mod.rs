@@ -352,7 +352,7 @@ impl Render for QuillApp {
             .child(main_title_bar(
                 self.pane_mode(),
                 self.control_size(),
-                self.search_is_open(),
+                self.global_search_fallback_visible(),
                 self.title_bar_update_button(cx),
                 // kit Phase 7: the in-window menu bar on Linux/Windows leads
                 // the title row (macOS uses the native menu bar installed by

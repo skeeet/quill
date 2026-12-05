@@ -294,7 +294,7 @@ impl OnScreen {
         .detach();
         let search_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(tr(keys::Q_MISC_SEARCH))
+                .placeholder(tr(keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES))
                 .auto_grow(1, 1)
                 .submit_on_enter(true)
         });

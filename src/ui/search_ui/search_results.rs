@@ -224,12 +224,11 @@ impl QuillApp {
             .when_some(confirm, |this, confirm| {
                 this.child(self.search_confirm_row(confirm, cx))
             })
-            .when_some(self.search_community_filter_chips(cx), |this, chips| {
-                this.child(chips)
-            })
             .when(!hint.is_empty(), |this| {
                 this.child(
                     div()
+                        .id("search-status-hint")
+                        .test_support()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(hint),

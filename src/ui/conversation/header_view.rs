@@ -229,7 +229,7 @@ fn chat_find_button(open: bool, focus: &FocusHandle, cx: &mut Context<QuillApp>)
     let label = if open {
         tr(keys::Q_CHAT_FOCUS_SEARCH_FIELD)
     } else {
-        tr(keys::Q_CHAT_SEARCH_THIS_CHAT)
+        tr(keys::Q_PREFS_FIND_IN_CHAT)
     };
     Button::new("chat-find")
         .icon(IconName::Search)

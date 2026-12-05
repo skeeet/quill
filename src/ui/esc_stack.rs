@@ -269,7 +269,8 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
     // The chat list peeking over the conversation (`sidebar_reveal`).
     layer!(
         "sidebar-peek",
-        |app| app.frame.sidebar.pointer() != super::sidebar_reveal::Peek::Off,
+        |app| !app.search_is_open()
+            && app.frame.sidebar.pointer() != super::sidebar_reveal::Peek::Off,
         |app, window, cx| app.dismiss_sidebar_peek(window, cx)
     ),
     // Slice media-shared-gallery: above the chat-search layer (the row-click

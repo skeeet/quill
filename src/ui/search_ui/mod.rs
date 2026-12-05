@@ -346,6 +346,8 @@ impl QuillApp {
             return;
         }
         // The results take the place of the rows.
+        self.chat_list
+            .show_tab(super::chat_list_state::SidebarTab::Chats);
         self.chat_list.leave_rows();
         if let Some(live) = self.live.as_mut() {
             match live.driver.open_search() {
@@ -381,7 +383,11 @@ impl QuillApp {
         self.search_ui
             .input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        window.focus(&self.focus_sidebar, cx);
+        if self.global_search_fallback_visible() {
+            self.focus_opened_chat(window, cx);
+        } else {
+            window.focus(&self.focus_sidebar, cx);
+        }
         self.set_note(StatusNote::silent(tr(keys::Q_CHAT_SEARCH_CLOSED)));
         cx.notify();
     }

@@ -527,6 +527,7 @@ impl QuillApp {
             .child(
                 div()
                     .id("sidebar-search-field")
+                    .test_support()
                     .key_context(crate::ui::chat_list_keys::CHAT_SEARCH_CONTEXT)
                     .flex_1()
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -536,7 +537,7 @@ impl QuillApp {
                     }))
                     .child(crate::ui::chrome::list_parts::search_field(
                         Textarea::new(&self.search_ui.input)
-                            .aria_label(tr(keys::Q_CHAT_SEARCH))
+                            .aria_label(tr(keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES))
                             .h(px(self.row_density().search_field)),
                         self.chrome_metrics(),
                     )),
@@ -551,72 +552,10 @@ impl QuillApp {
                         .tooltip(tr(keys::Q_CHAT_CLOSE_SEARCH))
                         .accessibility_label(tr(keys::Q_CHAT_CLOSE_SEARCH))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.cancel_search(window, cx);
+                            this.close_search_ui(window, cx);
                         })),
                 )
             })
-    }
-
-    /// Slice (communities-search-filter): community filter chips at the top of
-    /// the typed-search panel — "All chats" (null filter) plus one chip per
-    /// accessible community from `SessionState.groups.communities` (fed by
-    /// `updateCommunity`; TDLib 1.8.67 has no list-communities method, and
-    /// `searchMessagesChatTypeFilterCommunity` requires a `community_id`,
-    /// schema line 6344). Omitted when there is nothing to filter by.
-    /// Same kit-Button chip pattern as the event-log filters.
-    pub(in crate::ui) fn search_community_filter_chips(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let session = self.session()?;
-        let selected = session.search.search.community_filter;
-        let mut communities: Vec<(i64, String)> = session
-            .groups
-            .communities
-            .iter()
-            .filter(|(_, community)| community.have_access)
-            .map(|(id, community)| (*id, community.name.clone()))
-            .collect();
-        if communities.is_empty() {
-            return None;
-        }
-        communities.sort_by_key(|a| a.1.to_lowercase());
-        let mut chips = div()
-            .id("search-community-filter")
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .w_full()
-            .gap_1();
-        let all_label = if selected.is_none() {
-            tr(keys::Q_CHAT_ALL_CHATS)
-        } else {
-            tr(keys::SEARCH_FILTER_ALL)
-        };
-        chips = chips.child(
-            Button::new("search-community-filter-all")
-                .label(all_label)
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.set_search_community_filter(None, cx);
-                })),
-        );
-        for (id, name) in communities {
-            let label = if selected == Some(id) {
-                format!("✓ {name}")
-            } else {
-                name
-            };
-            chips = chips.child(
-                Button::new(("search-community-filter", id as u64))
-                    .label(label)
-                    .ghost()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_search_community_filter(Some(id), cx);
-                    })),
-            );
-        }
-        Some(chips.into_any_element())
     }
 
     /// The strip of tabs under the field and, once there is a query, the
@@ -629,6 +568,7 @@ impl QuillApp {
         let query = session.search.search.query.trim().to_string();
         let has_chat = session.open_chat_id().is_some();
         let strip = self.search_tab_strip(tab, cx);
+        let community = self.search_community_filter_menu(cx);
         // The strip and the chips name no chat: the UI driver keeps them
         // inside the results list (`redact::CONTROLS`).
         let controls = |id: &'static str| {
@@ -638,7 +578,15 @@ impl QuillApp {
                 .a11y_tag(quill::agent::ui_driver::redact::CONTROLS)
         };
         if query.is_empty() {
-            return Some(controls("search-strip").child(strip).into_any_element());
+            return Some(
+                controls("search-strip")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(strip)
+                    .children(community)
+                    .into_any_element(),
+            );
         }
         let mut scopes = Vec::new();
         if has_chat {
@@ -662,6 +610,7 @@ impl QuillApp {
                 .flex_col()
                 .gap_1()
                 .child(strip)
+                .children(community)
                 .when(!scopes.is_empty() || narrowing, |this| {
                     this.child(
                         div()

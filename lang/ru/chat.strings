@@ -395,6 +395,8 @@
 "qll_chat_scheduled" = "Отложенные";
 "qll_chat_scheduled_message_deleted" = "Отложенное сообщение удалено";
 "qll_chat_search" = "Поиск";
+"qll_chat_search_categories" = "Категории поиска";
+"qll_chat_search_community_scope" = "Сообщество для поиска";
 "qll_chat_search_chats_and_messages" = "Поиск по чатам и сообщениям";
 "qll_chat_search_closed" = "Поиск закрыт";
 "qll_chat_search_failed" = "Не удалось выполнить поиск.";
@@ -409,7 +411,6 @@
 "qll_chat_search_public_posts_for_the" = "Искать публичные посты за ★{paid_price}? Звёзды будут списаны за этот поиск.";
 "qll_chat_search_public_posts_with_stars" = "Искать публичные посты за звёзды";
 "qll_chat_focus_search_field" = "Перейти в поле поиска";
-"qll_chat_search_this_chat" = "Искать в этом чате";
 "qll_chat_search_this_conversation" = "Искать в этом чате";
 "qll_chat_searching" = "Поиск: {subject}…";
 "qll_chat_searching_2" = "Поиск…";

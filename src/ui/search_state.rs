@@ -12,8 +12,6 @@ pub(crate) struct SearchUi {
     pub(super) member_input: Entity<TextareaState>,
     /// The Channels tab lists all joined channels, not the first five.
     pub(super) channels_expanded: bool,
-    /// Sideways scroll of the tab strip.
-    pub(super) tabs_scroll: ScrollHandle,
     /// Vertical scroll of the results under the strip (infinite paging).
     pub(super) results_scroll: ScrollHandle,
     /// The search epoch (`search.epoch`) the results scroll was last reset for.
@@ -57,7 +55,6 @@ impl SearchUi {
             chat_input: chat_search_input,
             member_input: member_search_input,
             channels_expanded: false,
-            tabs_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
             seen_epoch: std::cell::Cell::new(0),
             top_scroll: ScrollHandle::new(),

@@ -21,7 +21,25 @@ use quill::state::ForumColumn;
 impl QuillApp {
     /// The main window's columns this frame.
     pub(in crate::ui) fn shell_layout(&self) -> ShellLayout {
-        shell_layout(self.shell_input())
+        self.placed_shell().1
+    }
+
+    fn placed_shell(&self) -> (ShellInput, ShellLayout) {
+        let input = self.shell_input();
+        let layout = shell_layout(input);
+        if layout.list.is_none() && self.search_is_open() {
+            // Search occupies the list without clearing the conversation,
+            // topic, or inspector it temporarily covers.
+            let input = ShellInput {
+                chat_open: false,
+                forum: ForumColumn::Hidden,
+                panels: None,
+                ..input
+            };
+            (input, shell_layout(input))
+        } else {
+            (input, layout)
+        }
     }
 
     /// Left and right space outside the conversation pane this frame. The
@@ -146,8 +164,7 @@ impl QuillApp {
         let layout = self.shell_layout();
         self.settle_sidebar(&layout, window, cx);
         self.settle_panels(&layout, cx);
-        let input = self.shell_input();
-        let layout = shell_layout(input);
+        let (input, layout) = self.placed_shell();
         self.seed_history_width(chat_pane_width(input, &layout));
         let open = self.session().and_then(|s| s.open_chat_id());
         let list = layout.list.and_then(|list| {

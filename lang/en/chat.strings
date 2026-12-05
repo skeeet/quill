@@ -522,6 +522,8 @@
 "qll_chat_scheduled" = "Scheduled";
 "qll_chat_scheduled_message_deleted" = "Scheduled message deleted";
 "qll_chat_search" = "Search";
+"qll_chat_search_categories" = "Search categories";
+"qll_chat_search_community_scope" = "Search community scope";
 "qll_chat_search_chats_and_messages" = "Search chats and messages";
 "qll_chat_search_closed" = "Search closed";
 "qll_chat_search_failed" = "Search failed.";
@@ -536,7 +538,6 @@
 "qll_chat_search_public_posts_for_the" = "Search public posts for ★{paid_price}? The Stars are spent on this one search.";
 "qll_chat_search_public_posts_with_stars" = "Search public posts with Stars";
 "qll_chat_focus_search_field" = "Focus search field";
-"qll_chat_search_this_chat" = "Search this chat";
 "qll_chat_search_this_conversation" = "Search this conversation";
 "qll_chat_searching" = "Searching {subject}…";
 "qll_chat_searching_2" = "Searching…";

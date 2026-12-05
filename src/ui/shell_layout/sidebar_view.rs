@@ -177,6 +177,21 @@ impl QuillApp {
         });
     }
 
+    pub(in crate::ui) fn global_search_fallback_visible(&self) -> bool {
+        if self.search_is_open() {
+            return false;
+        }
+        let layout = self.shell_layout();
+        if layout.list.is_none()
+            || self.chat_list.tab != crate::ui::chat_list_state::SidebarTab::Chats
+        {
+            return true;
+        }
+        layout.list_column_hidden()
+            && self.frame.sidebar.pointer() == Peek::Off
+            && !(layout.drawer() && self.open_chat_id().is_none())
+    }
+
     /// The chat list column in the layout: whole, narrowed while it slides
     /// (the list keeps its width and slides out to the left), or gone.
     pub(super) fn docked_sidebar(&self, layout: &ShellLayout, cx: &App) -> Option<AnyElement> {
@@ -224,7 +239,8 @@ impl QuillApp {
         // A drawer with no chat open is shown: there is nothing else to see.
         let empty_drawer =
             layout.drawer() && self.session().is_none_or(|s| s.open_chat_id().is_none());
-        let (pointer, shown) = if empty_drawer {
+        let showing_search = self.search_is_open();
+        let (pointer, shown) = if empty_drawer || showing_search {
             (Peek::Held, 1.)
         } else {
             (
@@ -284,7 +300,11 @@ impl QuillApp {
                 DismissLayer::new(
                     "sidebar-drawer-layer",
                     cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.close_sidebar_drawer(window, cx);
+                        if this.search_is_open() {
+                            this.close_search_ui(window, cx);
+                        } else {
+                            this.close_sidebar_drawer(window, cx);
+                        }
                     }),
                 )
                 // Floating's drawer dims the chat behind it as it slides

@@ -644,3 +644,176 @@ fn archive_entry_is_reachable_with_and_without_the_folder_rail(cx: &mut TestAppC
     assert!(vcx.update(|window, _| window.find(archive).description().is_none()));
     assert_eq!(open_chat(&app, &mut vcx), Some(ChatId(11)));
 }
+
+#[gpui_kit::test]
+fn global_search_scope_and_overflow_are_reachable_by_keyboard(cx: &mut TestAppContext) {
+    use quill::search_tabs::SearchTab;
+    use quill::telegram::envelope::ParsedCommunity;
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-global-search-scope");
+    let (app, mut vcx) = open(cx, "ready-chats", 680.);
+    let initial = open_chat(&app, &mut vcx);
+    assert!(initial.is_some());
+    app.update(&mut vcx, |app, cx| {
+        if let Some(session) = app.demo_session.as_mut() {
+            session.groups.communities.insert(
+                41,
+                ParsedCommunity {
+                    id: 41,
+                    have_access: true,
+                    name: "Dispatch and operations".into(),
+                    photo: None,
+                    date: 0,
+                    is_owner: false,
+                    can_change_info: false,
+                    can_ban_members: false,
+                    members_can_edit_chat_list: false,
+                    can_edit_chat_list: false,
+                    are_chats_collapsed: false,
+                },
+            );
+        }
+        app.frame.sidebar_width = px(240.);
+        let now = app.frame.sidebar.now();
+        app.frame.sidebar.set_hidden(true, false, now);
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+
+    let click = |vcx: &mut VisualTestContext, id: &'static str| {
+        vcx.update(|window, cx| window.click(id, cx));
+        frames(vcx);
+    };
+    let key = |vcx: &mut VisualTestContext, keys: &'static str| {
+        vcx.update(|window, cx| window.press(keys, cx));
+        frames(vcx);
+    };
+    let menu_labels = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|node| node.visible() && node.role() == Some(gpui_kit::Role::MenuItem))
+                .filter_map(|node| node.label().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    click(&mut vcx, "search");
+    assert!(app.read_with(&vcx, |app, _| app.search_is_open()));
+    assert!(
+        vcx.update(|window, _| {
+            window
+                .try_find("sidebar-search-field")
+                .is_some_and(|field| field.visible())
+        }),
+        "opening global search reveals its field when the list is hidden"
+    );
+    assert!(app.update_in(&mut vcx, |app, window, cx| {
+        app.search_ui
+            .input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }));
+    click(&mut vcx, "search-categories");
+    let options = menu_labels(&mut vcx);
+    for option in SearchTab::strip(false)
+        .into_iter()
+        .filter(|tab| !matches!(tab, SearchTab::Chats | SearchTab::Channels))
+    {
+        assert!(
+            options.iter().any(|label| label == option.label()),
+            "{option:?}"
+        );
+    }
+    key(&mut vcx, "down");
+    key(&mut vcx, "enter");
+    assert_eq!(
+        app.read_with(&vcx, |app, _| {
+            app.session()
+                .map(|session| SearchTab::of(&session.search.search.filters))
+        }),
+        Some(SearchTab::Apps)
+    );
+    vcx.update(|window, cx| window.click(("search-tab", SearchTab::Chats as u64), cx));
+    frames(&mut vcx);
+    click(&mut vcx, "search-community-filter");
+    assert!(
+        menu_labels(&mut vcx)
+            .iter()
+            .any(|label| label == "Dispatch and operations")
+    );
+    key(&mut vcx, "down");
+    key(&mut vcx, "down");
+    key(&mut vcx, "enter");
+    assert_eq!(
+        app.read_with(&vcx, |app, _| {
+            app.session().and_then(|s| s.search.search.community_filter)
+        }),
+        Some(41)
+    );
+
+    click(&mut vcx, "sidebar-search-field");
+    vcx.update(|window, cx| window.input("qzxnomatch", cx));
+    frames(&mut vcx);
+    assert!(app.read_with(&vcx, |app, _| {
+        app.session()
+            .is_some_and(|s| s.search.search.query == "qzxnomatch")
+    }));
+    assert!(vcx.update(|window, _| window.find("search-status-hint").visible()));
+    click(&mut vcx, "search-clear");
+    assert!(!app.read_with(&vcx, |app, _| app.search_is_open()));
+    assert_eq!(open_chat(&app, &mut vcx), initial);
+    app.update(&mut vcx, |app, cx| {
+        let now = app.frame.sidebar.now();
+        app.frame.sidebar.set_hidden(false, false, now);
+        cx.notify();
+    });
+    frames(&mut vcx);
+    assert!(vcx.update(|window, _| window.try_find("search").is_none()));
+    click(&mut vcx, "sidebar-search-field");
+    assert!(app.read_with(&vcx, |app, _| app.search_is_open()));
+    click(&mut vcx, "search-clear");
+    assert_eq!(open_chat(&app, &mut vcx), initial);
+    click(&mut vcx, "chat-find");
+    assert!(app.read_with(&vcx, |app, _| app.chat_search_is_open()
+        && !app.search_is_open()));
+}
+
+#[gpui_kit::test]
+fn global_search_fallback_preserves_chat_in_drawer_and_single_column(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    use quill::layout_style::LayoutStyle;
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-global-search-width");
+    for (layout, width) in [(LayoutStyle::Classic, 500.), (LayoutStyle::Floating, 785.)] {
+        let (app, mut vcx) = open(cx, "ready-chats", 680.);
+        app.update(&mut vcx, |app, cx| {
+            app.set_appearance(cx, |settings| {
+                settings.layout = layout;
+                settings.density = Density::Compact;
+            });
+        });
+        vcx.simulate_resize(size(px(width), px(680.)));
+        frames(&mut vcx);
+        let initial = open_chat(&app, &mut vcx);
+        assert!(initial.is_some());
+        let stored_hidden = app.read_with(&vcx, |app, _| app.frame.sidebar.hidden());
+        vcx.update(|window, cx| window.click("search", cx));
+        frames(&mut vcx);
+        assert!(
+            vcx.update(|window, _| window.find("sidebar-search-field").visible()),
+            "{layout:?}"
+        );
+        assert_eq!(open_chat(&app, &mut vcx), initial);
+        vcx.update(|window, cx| window.click("search-clear", cx));
+        frames(&mut vcx);
+        assert!(!app.read_with(&vcx, |app, _| app.search_is_open()));
+        assert_eq!(open_chat(&app, &mut vcx), initial);
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.frame.sidebar.hidden()),
+            stored_hidden
+        );
+    }
+}
