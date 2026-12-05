@@ -33,3 +33,10 @@ Passed 30 focused headless tests. The 31K row has one count and no peer-type or 
 Passed 26 focused tests. The dense workspace exports the full conversation name at the narrow width, where the visible title can truncate. At 200%, in both layouts and densities, the test covers drawer and single-column routes, bounds of header and composer controls, pin-to-search handoff, and the focused node after Escape as exported by GPUI.
 
 Run focused tests after each implementation, then integrate each verified slice into local main. Run the complete headless suite, strict Clippy and project guards before packaging. Preserve the build logs and four approved baseline screenshots outside tracked source.
+
+## Integrated verification
+
+- Revision `e7746ac28857` passed **4,301** headless tests, with zero failures and three existing ignored cases. Strict Clippy, formatting, localization and Quill's state, scope, layout and file-size checks passed.
+- Reproduce the surface pass with `kit_colors`, `classic_pin_keeps`, `cards_tests`, `landing::tests` and `glass::recipes`. Reproduce row width and contrast with `dense_chat_rows_reserve`, `row_ink` and `chat_list_keys`. Reproduce the 200% pass with `scaled_dense_workspace`, `interface_zoom::tests`, `chat_search_list_tests` and `app_shortcuts_tests`. Use the locked Quill binary test build with `demo-capture`.
+- The four baseline captures are from `101da71c8e5a`. Implementation verification after those captures was headless. Startup behavior remains at the previous revision.
+- The local Apple silicon Release and Debug bundles are under `dist/macos/e7746ac28857/`. Build and package logs are alongside them. Both passed strict signature, bundle dependency, QR and bundled-library checks, and the Debug dSYM matches the executable. Both use ad-hoc signing and leave the Telegram API configuration to the user.
