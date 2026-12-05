@@ -86,6 +86,7 @@ pub(crate) struct FrameUi {
     pub(super) sidebar_width: Pixels,
     /// Whether the chat list column is hidden, and its slide and peek.
     pub(super) sidebar: super::sidebar_reveal::SidebarReveal,
+    pub(super) sidebar_trigger: gpui_kit::FocusHandle,
     /// The side panel column's slide (`panel_reveal`).
     pub(super) panels: super::panel_reveal::PanelReveal,
     /// Surfaces that come and go with their state (`surface_reveal`), of
@@ -179,6 +180,7 @@ impl FrameUi {
                 stored.is_some_and(|state| state.sidebar_hidden),
                 std::time::Instant::now(),
             ),
+            sidebar_trigger: cx.focus_handle(),
             panels: super::panel_reveal::PanelReveal::new(std::time::Instant::now()),
             surfaces: super::surface_reveal::Surfaces::new(std::time::Instant::now()),
             main_width: px(0.),

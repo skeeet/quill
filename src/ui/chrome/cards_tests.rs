@@ -186,3 +186,114 @@ fn the_drawer_slides_on_the_frame_clock(cx: &mut TestAppContext) {
     assert!(held(&app, vcx));
     assert!(!asks_app_frames(&app, vcx), "landed: no app frames");
 }
+
+#[gpui_kit::test]
+fn floating_drawer_exposes_chats_and_returns_focus(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable;
+    let _prefs = own_appearance_prefs("quill-floating-drawer-access");
+    let (app, mut vcx) = open(cx, 800., LayoutStyle::Floating);
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.composer.update(cx, |input, cx| input.focus(window, cx));
+    });
+    frames(&mut vcx);
+    vcx.simulate_input("draft in floating");
+    frames(&mut vcx);
+
+    let original = app
+        .read_with(&vcx, |app, _| app.open_chat_id())
+        .expect("open chat");
+    let snapshot = |vcx: &VisualTestContext| {
+        app.read_with(vcx, |app, cx| {
+            (app.open_chat_id(), app.composer.read(cx).value())
+        })
+    };
+    let initial = snapshot(&vcx);
+    assert_eq!(initial.1, "draft in floating");
+
+    for width in [601., 800., 925.] {
+        vcx.simulate_resize(size(px(width), px(800.)));
+        frames(&mut vcx);
+        assert!(app.read_with(&vcx, |app, _| app.shell_layout().drawer()));
+        vcx.update(|window, cx| {
+            let chats = window.find("sidebar-toggle");
+            assert!(chats.visible());
+            assert_eq!(chats.label(), Some("Chats"));
+            assert_eq!(chats.expanded(), Some(false));
+            window.click("sidebar-toggle", cx);
+        });
+        slide(&app, &mut vcx);
+        assert!(held(&app, &mut vcx));
+        assert!(vcx.update(|window, _| window.find("sidebar-drawer-close").visible()));
+        assert!(vcx.update(|window, cx| app.read(cx).focus_sidebar.contains_focused(window, cx)));
+
+        vcx.simulate_keystrokes("escape");
+        slide(&app, &mut vcx);
+        assert!(!held(&app, &mut vcx));
+        assert_eq!(
+            vcx.update(|window, _| window.find("sidebar-toggle").focused()),
+            Some(true)
+        );
+        assert_eq!(snapshot(&vcx), initial);
+    }
+
+    vcx.simulate_keystrokes(crate::ui::keybindings::SIDEBAR_CHORD);
+    slide(&app, &mut vcx);
+    assert!(held(&app, &mut vcx));
+    vcx.update(|window, cx| window.click("sidebar-drawer-close", cx));
+    slide(&app, &mut vcx);
+    assert!(!held(&app, &mut vcx));
+
+    vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+    slide(&app, &mut vcx);
+    click_at(&mut vcx, 880., 400.);
+    slide(&app, &mut vcx);
+    assert!(!held(&app, &mut vcx));
+    assert_eq!(snapshot(&vcx), initial);
+
+    for width in [600., 926.] {
+        vcx.simulate_resize(size(px(width), px(800.)));
+        frames(&mut vcx);
+        assert!(!app.read_with(&vcx, |app, _| app.shell_layout().drawer()));
+        if width == 600. {
+            assert!(vcx.update(|window, _| window.find("chat-back").visible()));
+        } else {
+            assert!(vcx.debug_bounds("sidebar-card").is_some());
+        }
+        assert!(vcx.update(|window, _| window.try_find("sidebar-drawer-close").is_none()));
+        assert_eq!(snapshot(&vcx), initial);
+    }
+
+    vcx.simulate_resize(size(px(800.), px(800.)));
+    frames(&mut vcx);
+    vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+    slide(&app, &mut vcx);
+    let other: u64 = if original == ChatId(11) { 12 } else { 11 };
+    vcx.update(|window, cx| window.click(("chat-row", other), cx));
+    slide(&app, &mut vcx);
+    assert!(!held(&app, &mut vcx));
+    assert_eq!(
+        app.read_with(&vcx, |app, _| app.open_chat_id()),
+        Some(ChatId(other as i64))
+    );
+    assert!(vcx.update(|window, cx| {
+        app.read(cx)
+            .composer
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }));
+    assert!(app.read_with(&vcx, |app, _| !app.frame.sidebar.hidden()));
+
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| appearance.interface_scale_pct = 150);
+    });
+    for (width, drawer) in [(600., false), (601., true), (925., true), (926., false)] {
+        vcx.simulate_resize(size(px(width), px(800.)));
+        frames(&mut vcx);
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.shell_layout().drawer()),
+            drawer
+        );
+    }
+    crate::ui::interface_zoom::set_initial_zoom(1.);
+}

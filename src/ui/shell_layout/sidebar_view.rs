@@ -45,7 +45,9 @@ impl QuillApp {
             self.frame
                 .sidebar
                 .toggle_drawer(animate(), self.frame.sidebar.now());
-            if self.frame.sidebar.pointer() != Peek::Held {
+            if self.frame.sidebar.pointer() == Peek::Held {
+                window.focus(&self.focus_sidebar, cx);
+            } else {
                 self.release_sidebar_focus(window, cx);
             }
             cx.notify();
@@ -96,22 +98,28 @@ impl QuillApp {
         }
     }
 
-    fn hold_sidebar_drawer(&mut self, cx: &mut Context<Self>) {
+    fn hold_sidebar_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .frame
             .sidebar
             .hold_drawer(animate(), self.frame.sidebar.now())
         {
+            window.focus(&self.focus_sidebar, cx);
             cx.notify();
         }
     }
 
-    /// The keyboard leaves a column that goes off screen for the composer.
+    /// A closing drawer returns focus to Chats. A hidden dock returns it to the conversation.
     fn release_sidebar_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search_ui.input.read(cx).focus_handle(cx);
         if self.focus_sidebar.contains_focused(window, cx) || search.is_focused(window) {
-            self.composer
-                .update(cx, |input, cx| input.focus(window, cx));
+            let layout = self.shell_layout();
+            if layout.drawer() && self.sidebar_hideable(&layout) && self.open_chat_id().is_some() {
+                window.focus(&self.frame.sidebar_trigger, cx);
+            } else {
+                self.composer
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
         }
     }
 
@@ -264,8 +272,8 @@ impl QuillApp {
                     }))
                     // In the drawer band a click at the edge holds it open.
                     .when(layout.drawer(), |this| {
-                        this.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.hold_sidebar_drawer(cx);
+                        this.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.hold_sidebar_drawer(window, cx);
                         }))
                     })
                     .into_any_element(),
@@ -338,14 +346,34 @@ impl QuillApp {
         )
     }
 
-    /// Hide Sidebar / Show Sidebar, leading the chat header in both states
-    /// so it stays under the pointer (the chat list's header has no room
-    /// for it without dropping its tab labels).
+    /// The drawer's close button fits alongside the chat list's other controls.
+    pub(in crate::ui) fn sidebar_drawer_close_button(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let layout = self.shell_layout();
+        (layout.drawer()
+            && self.frame.sidebar.pointer() == Peek::Held
+            && self.open_chat_id().is_some()
+            && !self.search_is_open())
+        .then(|| {
+            Button::new("sidebar-drawer-close")
+                .icon(IconName::X)
+                .ghost()
+                .tooltip(tr(keys::CLOSE))
+                .accessibility_label(tr(keys::CLOSE))
+                .on_click(cx.listener(|this, _, window, cx| this.close_sidebar_drawer(window, cx)))
+        })
+    }
+
+    /// The conversation header's sidebar disclosure.
     pub(in crate::ui) fn sidebar_toggle_button(&self, cx: &mut Context<Self>) -> Option<Button> {
-        if !self.sidebar_hideable(&self.shell_layout()) {
+        let layout = self.shell_layout();
+        if !self.sidebar_hideable(&layout) {
             return None;
         }
-        let closed = if self.shell_layout().drawer() {
+        let drawer = layout.drawer();
+        let closed = if drawer {
             self.frame.sidebar.pointer() != Peek::Held
         } else {
             self.frame.sidebar.hidden()
@@ -355,12 +383,16 @@ impl QuillApp {
         } else {
             (IconName::PanelLeftClose, tr(keys::Q_CHAT_HIDE_SIDEBAR))
         };
+        let chats = tr(keys::RECENT_CHATS);
         Some(
             Button::new("sidebar-toggle")
                 .icon(icon)
                 .ghost()
+                .track_focus(&self.frame.sidebar_trigger)
+                .aria_expanded(!closed)
                 .tooltip_with_action(label, &ToggleSidebar, None)
-                .accessibility_label(label)
+                .accessibility_label(if drawer { chats } else { label })
+                .when(drawer, |button| button.label(chats))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
         )
     }
