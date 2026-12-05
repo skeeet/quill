@@ -496,3 +496,151 @@ fn folder_filter_preserves_open_chat_with_menu_escape(cx: &mut TestAppContext) {
     assert_eq!(open_chat(&app, &mut vcx), Some(ChatId(11)));
     check_folder_navigation(&app, &mut vcx);
 }
+
+#[gpui_kit::test]
+fn archive_entry_is_reachable_with_and_without_the_folder_rail(cx: &mut TestAppContext) {
+    use crate::ui::app::ChatListFilter;
+    use quill::folder_icons::FolderTabsMode;
+    use quill::layout_style::LayoutStyle;
+    use quill::state::UnreadPair;
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-archive-destination");
+    let (app, mut vcx) = open_folder_navigation(cx);
+    app.update(&mut vcx, |app, cx| {
+        app.frame.sidebar.pin();
+        app.set_appearance(cx, |a| a.layout = LayoutStyle::Floating);
+        if let Some(session) = app.demo_session.as_mut() {
+            if let Some(chat) = session.chats.get_mut(&13) {
+                chat.unread_count = 3;
+            }
+            session.chat_list.unread_totals.archive.chats = Some(UnreadPair { all: 1, unmuted: 0 });
+        }
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+
+    let list_archive = |vcx: &VisualTestContext| {
+        app.read_with(vcx, |app, _| {
+            app.chat_list.items.iter().find_map(|item| match item {
+                ChatListItem::ArchiveRow { .. } => Some("row"),
+                ChatListItem::ArchiveBar => Some("bar"),
+                _ => None,
+            })
+        })
+    };
+    let filter = |vcx: &VisualTestContext| app.read_with(vcx, |app, _| app.chat_list.view.filter());
+    let choose_all = |vcx: &mut VisualTestContext| {
+        // The selected Archive tab can scroll All out of the narrow strip.
+        vcx.update(|window, cx| window.click("folder-tabs-more", cx));
+        frames(vcx);
+        let target = vcx.update(|window, _| {
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    node.visible()
+                        && node.role() == Some(gpui_kit::Role::MenuItem)
+                        && node.label() == Some("All")
+                })
+                .map(|node| node.bounds().center())
+        });
+        assert!(target.is_some(), "All is available in folder overflow");
+        if let Some(position) = target {
+            vcx.simulate_click(position, gpui_kit::Modifiers::none());
+        }
+        frames(vcx);
+        assert_eq!(filter(vcx), ChatListFilter::All);
+    };
+    let archive = ("folder-rail-item", 3usize);
+    assert_eq!(list_archive(&vcx), None, "the rail owns the Archive entry");
+    for mode in [
+        FolderTabsMode::IconsOnly,
+        FolderTabsMode::TextOnly,
+        FolderTabsMode::TextAndIcons,
+    ] {
+        app.update(&mut vcx, |app, cx| {
+            app.appearance.folder_tabs_mode = mode;
+            cx.notify();
+        });
+        frames(&mut vcx);
+        vcx.update(|window, _| {
+            let destination = window.find(archive);
+            assert!(destination.visible(), "{mode:?}");
+            assert_eq!(destination.label(), Some("Archive"), "{mode:?}");
+            assert_eq!(destination.description(), Some("1 unread chat"), "{mode:?}");
+        });
+    }
+
+    vcx.update(|window, cx| window.click(("folder-rail-item", 2usize), cx));
+    frames(&mut vcx);
+    press(&mut vcx, "tab");
+    press(&mut vcx, "enter");
+    if let Ok(keystroke) = gpui_kit::Keystroke::parse("enter") {
+        vcx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+    }
+    frames(&mut vcx);
+    assert_eq!(filter(&vcx), ChatListFilter::Archived);
+    assert_eq!(listed(&app, &mut vcx), [ChatId(13)]);
+    assert_eq!(
+        vcx.update(|window, _| window.find(archive).selected()),
+        Some(true)
+    );
+
+    vcx.simulate_resize(size(px(800.), px(700.)));
+    frames(&mut vcx);
+    assert_eq!(filter(&vcx), ChatListFilter::Archived);
+    assert!(!app.read_with(&vcx, |app, _| app.folder_rail_active()));
+    vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+    app.update(&mut vcx, |app, _| {
+        app.frame.sidebar.advance(
+            crate::ui::sidebar_reveal::SLIDE_DURATION + std::time::Duration::from_millis(60),
+        );
+    });
+    frames(&mut vcx);
+    assert_eq!(
+        vcx.update(|window, _| window.within("folder-tabs").find(3usize).selected()),
+        Some(true)
+    );
+
+    choose_all(&mut vcx);
+    frames(&mut vcx);
+    assert_eq!(list_archive(&vcx), Some("row"));
+    focus_list(&app, &mut vcx);
+    press(&mut vcx, "home");
+    press(&mut vcx, "enter");
+    assert_eq!(filter(&vcx), ChatListFilter::Archived);
+
+    choose_all(&mut vcx);
+    app.update(&mut vcx, |app, cx| {
+        app.appearance.archive_collapsed = true;
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+    assert_eq!(list_archive(&vcx), Some("bar"));
+    app.update(&mut vcx, |app, cx| {
+        app.appearance.archive_in_main_menu = true;
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+    assert_eq!(list_archive(&vcx), None);
+
+    vcx.simulate_resize(size(px(1100.), px(700.)));
+    frames(&mut vcx);
+    app.update(&mut vcx, |app, cx| {
+        if let Some(session) = app.demo_session.as_mut() {
+            session.archive_order.clear();
+            session.chat_list.unread_totals.archive.chats = None;
+        }
+        app.notify_sidebar(cx);
+        cx.notify();
+    });
+    frames(&mut vcx);
+    vcx.update(|window, cx| window.click(archive, cx));
+    frames(&mut vcx);
+    assert_eq!(filter(&vcx), ChatListFilter::Archived);
+    assert!(listed(&app, &mut vcx).is_empty());
+    assert!(vcx.update(|window, _| window.find(archive).description().is_none()));
+    assert_eq!(open_chat(&app, &mut vcx), Some(ChatId(11)));
+}

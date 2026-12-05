@@ -230,7 +230,8 @@
 "qll_chatlist_unarchiving" = "Unarchiving…";
 "qll_chatlist_unpinning" = "Unpinning…";
 "qll_chatlist_unread_chats" = "{text} unread chats";
-"qll_chatlist_unread_chats_2" = "{count} unread chats";
+"qll_chatlist_unread_chats_2#one" = "{count} unread chat";
+"qll_chatlist_unread_chats_2#other" = "{count} unread chats";
 "qll_chatlist_unread_filter" = "Unread filter";
 "qll_chatlist_unread_in_all_chats" = "Unread in All chats";
 "qll_chatlist_unread_in_folder" = "Unread in {folder}";

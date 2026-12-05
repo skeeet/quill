@@ -237,7 +237,8 @@ impl QuillApp {
         // unfiltered main list, a full row or (with `archiveCollapsed`) a
         // slim bar, and absent when `archiveInMainMenu` moved it to the
         // menu. Opening it shows the archive (here: the Archived category).
-        // The archived chats themselves never sit inside the main list.
+        // A visible folder rail supplies the destination itself. The archived
+        // chats never sit inside the main list.
         let has_archived = self.session().is_some_and(|s| s.has_archived_chats());
         // tdesktop's stories strip: collapsed at rest, pulled open at the
         // top of the list, then the first row (it scrolls away with the
@@ -249,7 +250,10 @@ impl QuillApp {
             has_archived,
             self.appearance.archive_collapsed,
             self.appearance.archive_in_main_menu,
-            filter == ChatListFilter::All && folder.is_none() && !self.search_is_open(),
+            filter == ChatListFilter::All
+                && folder.is_none()
+                && !self.search_is_open()
+                && !self.folder_rail_active(),
         ) {
             quill::chatlist_archive::ArchiveRowMode::Row => {
                 items.push(ChatListItem::ArchiveRow {

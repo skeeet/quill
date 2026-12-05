@@ -130,7 +130,10 @@
 "qll_chatlist_unarchiving" = "Разархивирование…";
 "qll_chatlist_unpinning" = "Снятие закрепления…";
 "qll_chatlist_unread_chats" = "Непрочитанных: {text}";
-"qll_chatlist_unread_chats_2" = "Непрочитанных: {count}";
+"qll_chatlist_unread_chats_2#one" = "{count} непрочитанный чат";
+"qll_chatlist_unread_chats_2#few" = "{count} непрочитанных чата";
+"qll_chatlist_unread_chats_2#many" = "{count} непрочитанных чатов";
+"qll_chatlist_unread_chats_2#other" = "{count} непрочитанных чатов";
 "qll_chatlist_unread_filter" = "Фильтр непроч.";
 "qll_chatlist_unread_in_all_chats" = "Непрочитанные во всех чатах";
 "qll_chatlist_unread_in_folder" = "Непрочитанные в папке «{folder}»";

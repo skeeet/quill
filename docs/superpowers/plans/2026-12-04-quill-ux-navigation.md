@@ -45,10 +45,12 @@
 
 **Depends on** — NAV-01 and DS-01. **Code** — [archive row](../../../src/ui/archive_row.rs), [archive list insertion](../../../src/ui/chat_list/sidebar.rs), [folder rail](../../../src/ui/folder_tabs.rs), and `src/chatlist_archive.rs` for existing preference behavior.
 
-- [ ] Add `archive_entry_is_reachable_with_and_without_the_folder_rail` to [chat_list_keys_tests.rs](../../../src/ui/chat_list_keys_tests.rs). Assert the app exposes one visible primary Archive entry in the rail configuration and a reachable fallback in the list configuration. Cover an empty archive, unread count, keyboard activation, and resizing while Archive is selected.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill archive_entry_is_reachable_with_and_without_the_folder_rail`. Confirm the baseline's duplicate or missing entry.
-- [ ] Use the persistent Archive item in the visible folder rail as the primary route and suppress only the duplicate list entry in that configuration. Otherwise use an archive navigation row or the existing collapsed control where the list entry is enabled. Use the archive glyph, label, badge and disclosure treatment. Keep explicit move-to-menu/collapse preferences readable and honor the existing menu routes. All entries call the same archive navigation behavior.
-- [ ] Re-run the focused test, `context_menu_focus_tests` and the navigation cases. Verify keyboard order and selected Archive state in icon, text and combined rail modes and at widths where the rail becomes unavailable.
+- [x] Add `archive_entry_is_reachable_with_and_without_the_folder_rail` to [chat_list_keys_tests.rs](../../../src/ui/chat_list_keys_tests.rs). Assert the app exposes one visible primary Archive entry in the rail configuration and a reachable fallback in the list configuration. Cover an empty archive, unread count, keyboard activation, and resizing while Archive is selected.
+- [x] Run `cargo test --features demo-capture --locked --bin quill archive_entry_is_reachable_with_and_without_the_folder_rail`. Confirm the baseline's duplicate or missing entry.
+- [x] Use the persistent Archive item in the visible folder rail as the primary route and suppress only the duplicate list entry in that configuration. Otherwise use an archive navigation row or the existing collapsed control where the list entry is enabled. Use the archive glyph, label, badge and disclosure treatment. Keep explicit move-to-menu/collapse preferences readable and honor the existing menu routes. All entries call the same archive navigation behavior.
+- [x] Re-run the focused test, `context_menu_focus_tests` and the navigation cases. Verify keyboard order and selected Archive state in icon, text and combined rail modes and at widths where the rail becomes unavailable.
+
+**Result** — A visible rail now supplies the only primary Archive entry, with unread count and the existing Archive menu. The list falls back to the row or collapsed control when enabled. The selected rail item uses an inset fill and shared focus ring. Tests covered keyboard activation, all three rail appearances, an empty archive, and the active Archive view when switching to the Floating drawer. All 47 distinct targeted tests passed.
 
 ### NAV-05 · Expose the Floating drawer at medium widths · P2
 

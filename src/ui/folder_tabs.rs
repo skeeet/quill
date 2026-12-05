@@ -4,7 +4,7 @@
 #![deny(clippy::indexing_slicing)]
 
 use super::app::{ChatListFilter, QuillApp};
-use super::chat_theme::{accent, accent_strong, text_on_fill};
+use super::chat_theme::{accent_strong, text_on_fill};
 use super::folder_glyphs::folder_glyph;
 use super::folder_tabs_drag::folder_tab_drag;
 use super::folder_tabs_fit::{FADE_WIDTH, FadeEdges, RevealKey, fade_edges, needs_reveal};
@@ -18,8 +18,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::folder_icons::{FolderTabsMode, FolderTabsView};
-use quill::lang::{keys, tr, tr_with};
-use quill::state::FolderBadge;
+use quill::lang::{keys, tr, tr_with, trn};
+use quill::state::{FolderBadge, Session};
 
 /// Column width (tdesktop `windowFiltersWidth` is 72px; the topic column
 /// uses 68px with the same name width).
@@ -96,7 +96,7 @@ pub(super) fn build_slots(
     });
     slots.push(FolderSlot {
         kind: FolderSlotKind::Archived,
-        name: tr(keys::FILTERS_TYPE_NO_ARCHIVED).into(),
+        name: tr(keys::Q_CHATLIST_ARCHIVE).into(),
         glyph: IconName::Archive,
         badge: None,
     });
@@ -149,12 +149,27 @@ fn folder_badge_pill(badge: FolderBadge, on_accent: bool, cx: &App) -> AnyElemen
         .text_color(fg)
         .text_size(px(10.))
         .font_semibold()
-        .aria_label(tr_with(
-            keys::Q_CHATLIST_UNREAD_CHATS_2,
-            &[("count", &badge.count.to_string())],
-        ))
+        .aria_label(trn(keys::Q_CHATLIST_UNREAD_CHATS_2, badge.count))
         .child(label)
         .into_any_element()
+}
+
+/// TDLib's total includes archived chats beyond the loaded page. If it has
+/// not arrived, count the loaded archive without building its preview.
+fn archive_rail_badge(session: &Session) -> Option<FolderBadge> {
+    let count = session.chat_list.unread_totals.archive.chats.map_or_else(
+        || {
+            let count = session
+                .archive_order
+                .iter()
+                .filter_map(|id| session.chats.get(&id.0))
+                .filter(|chat| chat.archive_order() != 0 && chat.is_unread())
+                .count();
+            i32::try_from(count).unwrap_or(i32::MAX)
+        },
+        |totals| totals.all,
+    );
+    (count > 0).then_some(FolderBadge { count, muted: true })
 }
 
 /// One folder tab. The kit draws an icon tab as the icon alone and names
@@ -309,13 +324,7 @@ impl QuillApp {
     }
 
     fn unread_scope(&self) -> Option<&str> {
-        let id = self.chat_list.view.folder()?;
-        self.session()?
-            .chat_list
-            .chat_folders
-            .iter()
-            .find(|folder| folder.id == id)
-            .map(|folder| folder.name.as_str())
+        self.session()?.folder_name(self.chat_list.view.folder()?)
     }
 
     /// Whether the folders sit in a column left of the chat list.
@@ -349,10 +358,7 @@ impl QuillApp {
                 self.set_chat_list_view(ChatListFilter::Unread, self.chat_list.view.folder());
                 cx.notify();
             }
-            FolderSlotKind::Archived => {
-                self.set_chat_list_view(ChatListFilter::Archived, None);
-                cx.notify();
-            }
+            FolderSlotKind::Archived => self.open_archive_folder(cx),
             FolderSlotKind::All => self.open_folder_tab(None, cx),
             FolderSlotKind::Folder(id) => self.open_folder_tab(Some(id), cx),
         }
@@ -493,8 +499,8 @@ impl QuillApp {
     }
 
     /// The Left layout's column (tdesktop `FiltersMenu`): one item per
-    /// slot, the folders' icon over its name, an accent bar on the active
-    /// one, and the folder settings button at the foot.
+    /// slot, the folders' icon over its name, a filled selected item, and
+    /// the folder settings button at the foot.
     pub(super) fn folder_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let slots = self.folder_slots();
         let (show_icon, show_text) = self
@@ -510,6 +516,11 @@ impl QuillApp {
         let premium = self.session().is_some_and(|s| s.my_is_premium());
         let weak = cx.weak_entity();
         let scope = self.unread_scope();
+        let theme = cx.theme();
+        let selected_fill = theme.primary.opacity(0.17);
+        let selected_hover = theme.primary.opacity(0.23);
+        let selected_press = theme.primary.opacity(0.3);
+        let archive_badge = self.session().and_then(archive_rail_badge);
         let mut list = div()
             .id("folder-rail-scroll")
             .flex()
@@ -521,13 +532,17 @@ impl QuillApp {
         for (ix, slot) in slots.iter().enumerate() {
             let active = ix == selected;
             let color = if active {
-                Hsla::from(accent())
+                theme.foreground
             } else {
-                cx.theme().muted_foreground
+                theme.muted_foreground
             };
             let kind = slot.kind;
             let name = slot.name.clone();
             let accessibility_name = slot.accessibility_name(scope);
+            let badge = match kind {
+                FolderSlotKind::Archived => archive_badge,
+                _ => slot.badge,
+            };
             let menu_folder = match kind {
                 FolderSlotKind::All => Some(None),
                 FolderSlotKind::Folder(id) => Some(Some(id)),
@@ -541,14 +556,24 @@ impl QuillApp {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .w_full()
+                .self_center()
+                .w(px(width - 8.))
+                .rounded_md()
                 .py(px(8.))
                 .gap(px(4.))
-                .cursor_pointer()
-                .pressable(cx.theme())
+                .when(!active, |item| item.pressable(theme))
+                .when(active, |item| {
+                    item.focus_ring_visible(theme)
+                        .bg(selected_fill)
+                        .hover(move |style| style.bg(selected_hover))
+                        .active(move |style| style.bg(selected_press))
+                })
                 .role(Role::Tab)
                 .aria_selected(active)
                 .aria_label(accessibility_name.clone())
+                .when_some(badge, |item, badge| {
+                    item.aria_description(trn(keys::Q_CHATLIST_UNREAD_CHATS_2, badge.count))
+                })
                 .tooltip(move |window, cx| {
                     Tooltip::new(accessibility_name.clone()).build(window, cx)
                 })
@@ -563,13 +588,23 @@ impl QuillApp {
                         }),
                     )
                 })
+                .when(kind == FolderSlotKind::Archived, |item| {
+                    item.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.message_ui.menu.open_archive(event.position);
+                            cx.notify();
+                        }),
+                    )
+                })
                 .when(show_icon, |this| {
                     this.child(Icon::new(slot.glyph).size(px(22.)).text_color(color))
                 })
                 .when(show_text, |this| {
                     this.child(
                         div()
-                            .w(px(RAIL_NAME_WIDTH.min(width - 6.)))
+                            .w(px(RAIL_NAME_WIDTH.min(width - 10.)))
+                            .when(active, |label| label.font_medium())
                             .text_size(px(10.))
                             .line_height(px(12.))
                             .text_center()
@@ -579,25 +614,13 @@ impl QuillApp {
                             .child(name),
                     )
                 })
-                .when_some(slot.badge, |this, badge| {
+                .when_some(badge, |this, badge| {
                     this.child(
                         div()
                             .absolute()
                             .top(px(2.))
                             .right(px(6.))
                             .child(folder_badge_pill(badge, false, cx)),
-                    )
-                })
-                .when(active, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top(px(8.))
-                            .bottom(px(8.))
-                            .w(px(4.))
-                            .rounded_r(px(2.))
-                            .bg(accent()),
                     )
                 });
             list = list.child(

@@ -15,6 +15,7 @@ use crate::ui::chat_list_state::SidebarTab;
 use crate::ui::dismiss_layer::DismissLayer;
 use crate::ui::menu_surface::MenuSurface;
 use crate::ui::status_note::StatusNote;
+use gpui_base::LogicalStyledExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
@@ -49,6 +50,18 @@ fn muted_badge(text: String, cx: &App) -> AnyElement {
         ))
         .child(text)
         .into_any_element()
+}
+
+fn archive_disclosure(cx: &App) -> impl IntoElement {
+    let icon = if gpui_base::LayoutDirection::global(cx).is_rtl() {
+        IconName::ChevronLeft
+    } else {
+        IconName::ChevronRight
+    };
+    Icon::new(icon)
+        .size(px(14.))
+        .flex_none()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// The archive userpic (`dialogsArchiveUserpic` on a grey disc).
@@ -171,7 +184,7 @@ impl QuillApp {
             )
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .gap(px(m.row_gap))
                     .child(archive_avatar(m.avatar))
@@ -188,7 +201,8 @@ impl QuillApp {
                                         this.child(muted_badge(text, cx))
                                     }),
                             ),
-                    ),
+                    )
+                    .child(archive_disclosure(cx)),
             )
             .map(|row| self.chat_list_nav_row(row, ListRow::Archive, false, cx))
             .into_any_element()
@@ -206,7 +220,7 @@ impl QuillApp {
             .w_full()
             .px_3()
             .h(px(COLLAPSED_BAR_HEIGHT))
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .justify_between()
             .cursor_pointer()
@@ -223,8 +237,24 @@ impl QuillApp {
                     cx.notify();
                 }),
             )
-            .child(div().text_sm().font_semibold().child(title()))
-            .when_some(badge, |this, text| this.child(muted_badge(text, cx)))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(IconName::Archive).size(px(14.)).flex_none())
+                    .child(div().text_sm().font_semibold().truncate().child(title())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .when_some(badge, |this, text| this.child(muted_badge(text, cx)))
+                    .child(archive_disclosure(cx)),
+            )
             .map(|row| self.chat_list_nav_row(row, ListRow::Archive, false, cx))
             .into_any_element()
     }
