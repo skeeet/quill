@@ -192,7 +192,6 @@
 "qll_chat_code_language_2" = "Code language";
 "qll_chat_code_language_3" = "Code Language…";
 "qll_chat_contact" = "Contact";
-"qll_chat_copy_as_text" = "Copy as Text";
 "qll_chat_copy_game_link" = "Copy game link";
 "qll_chat_copy_selected_text" = "Copy Selected Text";
 "qll_chat_copy_text" = "Copy Text";
@@ -250,7 +249,6 @@
 "qll_chat_ctrl" = "Ctrl+{shift_tr}{key}";
 "qll_chat_ctrl_shift_v" = "Ctrl+Shift+V";
 "qll_chat_date" = "Date";
-"qll_chat_delete" = "Delete {count}";
 "qll_chat_delete_chat" = "Delete chat";
 "qll_chat_delete_for_everyone" = "Delete for everyone";
 "qll_chat_delete_reaction" = "Delete reaction";
@@ -310,7 +308,7 @@
 "qll_chat_fix_rich" = "✨ Fix rich";
 "qll_chat_formatting" = "Formatting";
 "qll_chat_forward" = "Forward";
-"qll_chat_forward_2" = "Forward {count}";
+"qll_chat_selection_count" = "{count} selected";
 "qll_chat_frequent_contacts" = "Frequent contacts";
 "qll_chat_from" = "From…";
 "qll_chat_get_latest_quill" = "Get latest Quill";
@@ -491,7 +489,6 @@
 "qll_chat_reply_with_timecode" = "Reply with timecode {timecode}";
 "qll_chat_reply_with_timecode_2" = "Reply with timecode";
 "qll_chat_report" = "Report";
-"qll_chat_report_2" = "Report {count}";
 "qll_chat_report_chat" = "Report chat";
 "qll_chat_report_spam" = "Report spam";
 "qll_chat_report_spam_2" = "Report Spam";

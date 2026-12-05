@@ -500,7 +500,7 @@ impl QuillApp {
         (!text.trim().is_empty()).then_some((draft.from_chat_id, text))
     }
 
-    /// "Delete N" for the selection: Telegram Desktop's confirmation, with
+    /// Delete the selected messages: Telegram Desktop's confirmation, with
     /// "delete for everyone" (checked by default) when every selected
     /// message is yours and the chat isn't Saved Messages.
     pub(super) fn confirm_delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -587,6 +587,7 @@ impl QuillApp {
                     })
                 })
                 .ok_text(tr(keys::BOX_DELETE))
+                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
                 .cancel_text(tr(keys::CANCEL))
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {

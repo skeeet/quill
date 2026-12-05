@@ -6,7 +6,7 @@ use crate::ui::app::QuillApp;
 use crate::ui::keybindings::bind_keys;
 use crate::ui::screenshot_demo::ScreenshotDemo;
 use crate::ui::shell::QuillShell;
-use gpui_kit::component::Root;
+use gpui_kit::component::{Root, WindowExt};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, Bounds, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
@@ -261,4 +261,45 @@ fn the_wide_layout_keeps_the_check_right_of_the_album(cx: &mut TestAppContext) {
         let tile = painted(vcx, format!("album-tile-selected-{}", id.0)).expect("a picked tile");
         assert!(tile.right() < check.left(), "{tile:?} {check:?}");
     }
+}
+
+#[gpui_kit::test]
+fn message_selection_shows_count_once_and_separates_delete(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-selection-actions");
+    let (app, mut vcx) = new_app(cx);
+    let (album, bounds) = own_album(&app, &mut vcx);
+    let chat_id = chat(&app, &mut vcx);
+    let blank = point(bounds.left() + px(8.), bounds.bottom() - px(10.));
+    vcx.simulate_mouse_down(blank, MouseButton::Right, Modifiers::default());
+    frames(&mut vcx);
+    vcx.update(|window, cx| window.click("menu-select", cx));
+    frames(&mut vcx);
+    assert_eq!(selected(&app, &mut vcx), album);
+
+    vcx.update(|window, cx| {
+        let forward = window.find("selection-forward");
+        let copy = window.find("selection-copy");
+        let delete = window.find("selection-delete");
+        assert_eq!(forward.label(), Some("Forward"));
+        assert_eq!(copy.label(), Some("Copy"));
+        assert_eq!(delete.label(), Some("Delete"));
+        assert!(copy.bounds().right() < delete.bounds().left());
+        let count = gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.visible() && node.label() == Some("2 selected"))
+            .count();
+        assert_eq!(count, 1);
+        window.click("selection-delete", cx);
+    });
+    frames(&mut vcx);
+    assert!(vcx.update(|window, cx| window.has_active_dialog(cx)));
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    assert!(vcx.update(|window, cx| !window.has_active_dialog(cx)));
+    assert_eq!(selected(&app, &mut vcx), album);
+    assert!(app.read_with(&vcx, |app, _| {
+        app.shown_history(chat_id)
+            .is_some_and(|history| album.iter().all(|id| history.contains_key(&id.0)))
+    }));
 }

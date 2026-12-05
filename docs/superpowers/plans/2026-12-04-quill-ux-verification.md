@@ -12,10 +12,12 @@
 
 **Depends on** — DS-01 and SHELL-03. **Code** — [selection bar](../../../src/ui/selection_bar.rs) and [derived-state tests](../../../src/ui/derived_state_tests.rs). **Fixture** — `ready-selection`.
 
-- [ ] Add `message_selection_shows_count_once_and_separates_delete`. Select two messages using the headless UI. Assert the count appears once as state, Forward and Delete are distinct controls, Delete opens confirmation, and dismissal leaves both messages intact. Include a fixture with restricted permissions.
-- [ ] Run `cargo test --features demo-capture --locked --bin quill message_selection_shows_count_once` to confirm the count or hierarchy gap.
-- [ ] Show `2 selected` as state, keep Forward and Copy as text easy to reach, and style Delete as a separate secondary action with explicit danger in the confirmation. Preserve current command scopes, permissions, and keyboard bindings.
-- [ ] Re-run the focused case and `derived_state_tests`. Inspect selection and confirmation through the approved capture path if visual evidence is still needed.
+- [x] Add `message_selection_shows_count_once_and_separates_delete`. Select two messages using the headless UI. Assert the count appears once as state, Forward and Delete are distinct controls, Delete opens confirmation, and dismissal leaves both messages intact. Include a fixture with restricted permissions.
+- [x] Run `cargo test --features demo-capture --locked --bin quill message_selection_shows_count_once` to confirm the count or hierarchy gap.
+- [x] Show `2 selected` as state, keep Forward and Copy as text easy to reach, and style Delete as a separate secondary action with explicit danger in the confirmation. Preserve current command scopes, permissions, and keyboard bindings.
+- [x] Re-run the focused case and `derived_state_tests`. Inspect selection and confirmation through the approved capture path if visual evidence is still needed.
+
+**Result** — The selection bar repeated its count in Forward and Delete. It now exposes one count as status, with concise Forward and Copy actions and a secondary Delete button. The Delete confirmation uses the danger style. A headless test selected two real demo album items, opened Delete, and dismissed it with both messages and the selection intact. Secret-chat permissions and 20 targeted selection and derived-state tests passed.
 
 ### QA-02 · Put send recovery with the failed message or draft · P3 fixture follow-up
 
