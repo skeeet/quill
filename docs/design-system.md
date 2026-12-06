@@ -60,6 +60,8 @@ Use the resolved GPUI Kit theme and the corresponding Quill roles. [Palette mapp
 | Accent, unread and danger | Quill `accent_strong`, `text_on_fill`, muted badge roles, and kit danger pairs in [palette mapping](../src/ui/app_theme/kit_colors.rs) | Give a counted unread state a number, and a manually marked state a distinct dot with an accessible name. Use accent for selection and interactive emphasis. Use a named destructive action and explain its consequence when confirmation is needed. |
 | Overlay material and motion | [glass.rs](../src/glass.rs), [glass UI](../src/ui/glass/mod.rs), and [chrome helpers](../src/ui/chrome/mod.rs) | Glass resolves to solid with Reduce Transparency, high contrast, or the existing power rules. Reduced Motion uses still glass and suppresses movement where the owning transition supports it. New transitions must preserve destination and focus with motion reduced or disabled. |
 
+**Rule.** Keep the viewport moving while mouse-wheel notches arrive. Preserve the requested distance when there is room to scroll. Apply precise scroll input directly within the scroll range. Honor Reduce Motion for wheel animation. [Mouse wheel behavior](decisions/smooth-wheel-scroll.md).
+
 ### Typography and icons
 
 - **Current.** The interface uses the theme's platform font unless an installed user-selected font resolves. The base rem is 16 logical pixels. Appearance separately controls interface scale and message text size, with message text defaulting to 14 and ranging from 12 to 20. [Appearance](../src/ui/appearance/mod.rs), [font resolution](../src/ui/appearance_power.rs), [preference ranges](../src/settings/appearance.rs).

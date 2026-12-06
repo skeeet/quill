@@ -27,9 +27,10 @@ turns the other way. Quill follows that.
   step on each frame, from `Window::on_next_frame`, so the steps run
   outside the draw, the way the event did, and the area's own scroll
   handlers, notifications and load-more checks see each step.
-- A notch mid-glide starts a new leg with what was left plus the new
-  notch, so a spun wheel keeps moving and speeds up. On an axis where the
-  notch points the other way, what was left is dropped.
+- A notch mid-glide adds to the remaining distance and starts the next
+  leg from the last sampled frame. This lets the viewport keep moving when
+  notches arrive just before every frame. On an axis where the notch points
+  the other way, what was left is dropped.
 - It ends when the leg's time is up, when a step cannot move the area (an
   edge, or a clamp after the content shrank), or when anything else sets
   the position: a jump or scroll-to-item from code, a scrollbar drag, a
@@ -75,6 +76,8 @@ drive the next one.
 - `src/ui/wheel_glide_tests.rs`: the curve, notches adding up, a reverse,
   a `div`, a `gpui::list` and `ScrollBounce` stepped frame by frame on the
   test clock, stops by code, trackpad and edge, and reduced motion.
+  A sustained burst must cover most of its distance while events are
+  still arriving and settle at the full distance.
 - `a_wheel_notch_glides_the_history` (`open_position_tests.rs`): the real
   history eases one notch over frames, and a jump mid-glide stays put.
   `a_page_landing_mid_glide_keeps_the_glide`: an older page landing

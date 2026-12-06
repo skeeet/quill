@@ -308,6 +308,30 @@ fn the_bounce_glides_a_notch_and_a_jump_stops_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_wheel_burst_moves_while_notches_keep_arriving(cx: &mut TestAppContext) {
+    let handle = ScrollHandle::new();
+    let vcx = open(cx, {
+        let handle = handle.clone();
+        move || BounceArea(handle)
+    });
+    let distance = line_height(vcx) * 24.;
+
+    for _ in 0..8 {
+        // A wheel event just before each frame must not starve the glide.
+        vcx.executor().advance_clock(FRAME - ms(1));
+        notch(vcx, -3.);
+        frame(vcx, ms(1));
+    }
+    assert!(
+        -handle.offset().y > distance / 2.,
+        "most scrolling should happen during the burst: {:?} of {distance:?}",
+        handle.offset().y
+    );
+    frame(vcx, WHEEL_GLIDE_DURATION);
+    assert_near(handle.offset().y, -distance);
+}
+
+#[gpui_kit::test]
 fn a_list_glides_a_notch_and_a_jump_stops_it(cx: &mut TestAppContext) {
     let state = ListState::new(50, ListAlignment::Top, px(0.)).measure_all();
     let vcx = open(cx, {

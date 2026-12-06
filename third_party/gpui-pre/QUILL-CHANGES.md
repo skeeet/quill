@@ -854,9 +854,10 @@ read as a jump.
 
 - `src/wheel_glide.rs` (new): `WheelGlide` (`Resting` / `Gliding`), the
   eased 150 ms leg a notch covers (`WHEEL_GLIDE_DURATION`); a notch mid-glide
-  adds to what is left and one the other way drops it. `WheelGlider`, the
-  glide shared by an area's wheel listener, its handle and the frame steps
-  (`Window::on_next_frame`) that move the area until the notch is covered or
+  adds to what is left and one the other way drops it. Retarget from the
+  last sampled frame so repeated input keeps moving the viewport.
+  `WheelGlider` is shared by an area's wheel listener, handle and frame steps
+  (`Window::on_next_frame`). These move the area until the notch is covered or
   the area stops moving. `wheel_notch_glides` says which events glide: line
   deltas from a pointer while `App::reduce_motion` is off. `src/gpui.rs`
   exports it.

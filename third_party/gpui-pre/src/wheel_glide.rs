@@ -33,10 +33,12 @@ pub enum WheelGlide {
     /// Nothing to cover.
     #[default]
     Resting,
-    /// Covering `distance` from `leg_start`, the last notch.
+    /// Covering `distance` from `leg_start`.
     Gliding {
-        /// When the current leg started.
+        /// Start time of the current ease-out curve.
         leg_start: Instant,
+        /// Frame time through which the current scroll position was sampled.
+        sampled_at: Instant,
         /// How far the current leg goes, in content movement (the sign of a
         /// scroll delta).
         distance: Point<Pixels>,
@@ -54,14 +56,19 @@ impl WheelGlide {
     /// in the same direction; on an axis where the notch points the other
     /// way, what is left is dropped.
     pub fn push(self, delta: Point<Pixels>, now: Instant) -> Self {
-        let (left, since) = match self {
-            Self::Resting => (Point::default(), now),
+        let (left, since, sampled_at) = match self {
+            Self::Resting => (Point::default(), now, now),
             Self::Gliding {
                 distance,
                 moved,
                 since,
+                sampled_at,
                 ..
-            } => (point(distance.x - moved.x, distance.y - moved.y), since),
+            } => (
+                point(distance.x - moved.x, distance.y - moved.y),
+                since,
+                sampled_at,
+            ),
         };
         let delta = delta.map(|axis| {
             if axis.as_f32().is_finite() {
@@ -75,7 +82,10 @@ impl WheelGlide {
             return Self::Resting;
         }
         Self::Gliding {
-            leg_start: now,
+            // Rebase at the last frame so a notch just before the next frame
+            // cannot erase the elapsed time since the previous one.
+            leg_start: sampled_at,
+            sampled_at,
             distance,
             moved: Point::default(),
             since,
@@ -90,6 +100,7 @@ impl WheelGlide {
             distance,
             moved,
             since,
+            ..
         } = self
         else {
             return (Point::default(), Self::Resting);
@@ -107,6 +118,7 @@ impl WheelGlide {
             due,
             Self::Gliding {
                 leg_start,
+                sampled_at: now,
                 distance,
                 moved: reached,
                 since,
