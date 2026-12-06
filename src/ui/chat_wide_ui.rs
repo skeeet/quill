@@ -78,16 +78,14 @@ impl QuillApp {
         let measure = self.history.measure.clone();
         let app = cx.weak_entity();
         let screen = self.screen_epoch();
-        // The Classic adaptive breakpoint reads the whole pane. Bubble
-        // measurement uses the width of the column actually laid out.
+        // Classic uses the full pane. Floating measures its centred column.
         let column = self.conversation_frame().row_column();
-        let classic = matches!(column, RowColumn::Classic { .. });
         canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let pane = f32::from(bounds.size.width);
                 let width = column.width_in(pane);
-                let now = ChatLayout::for_width(if classic { pane } else { width });
+                let now = ChatLayout::for_width(width);
                 let measured = HistoryWidth::new(history_pane_width(width));
                 let before = measure.replace(HistoryMeasure::Measured {
                     width: measured,
@@ -105,9 +103,6 @@ impl QuillApp {
                             this.in_screen_scope(screen, cx, |this, cx| {
                                 this.in_window_of(window, cx, |this, _, cx| {
                                     this.notify_conversation(cx);
-                                    if classic {
-                                        this.notify_composer(cx);
-                                    }
                                 });
                             });
                         });

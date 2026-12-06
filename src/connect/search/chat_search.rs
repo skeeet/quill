@@ -252,6 +252,16 @@ impl<S: JsonSender> ConnectDriver<S> {
         })
     }
 
+    /// Retry the failed first page with the same query and criteria.
+    pub fn retry_chat_search(&mut self) -> Result<ChatSearchQueryOutcome, ConnectSendError> {
+        let search = &self.session.search.chat_search;
+        if !self.chats_path_active() || search.status() != SearchStateView::Failed {
+            return Ok(ChatSearchQueryOutcome::Unchanged);
+        }
+        let query = search.query().to_owned();
+        self.restart_chat_search(&query)
+    }
+
     /// Choose (or clear with `None`) the "From:" member; the search reruns.
     pub fn set_chat_search_sender(
         &mut self,
@@ -353,6 +363,18 @@ impl<S: JsonSender> ConnectDriver<S> {
                 Err(err)
             }
         }
+    }
+
+    /// Retry the current member query after its request failed.
+    pub fn retry_search_from_members(&mut self) -> Result<Option<RequestId>, ConnectSendError> {
+        let Some(picker) = self.session.search.chat_search.from_picker() else {
+            return Ok(None);
+        };
+        if !self.chats_path_active() || !picker.failed() {
+            return Ok(None);
+        }
+        let query = picker.query.clone();
+        self.search_from_members(&query)
     }
 
     /// Fetch the next older page of hits (the first page holds

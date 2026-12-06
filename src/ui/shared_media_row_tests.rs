@@ -7,6 +7,7 @@ use crate::ui::keybindings::bind_keys;
 use crate::ui::screenshot_demo::ScreenshotDemo;
 use crate::ui::shell::QuillShell;
 use gpui_kit::component::Root;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use quill::state::SharedMediaTab;
 
@@ -120,5 +121,38 @@ fn a_music_row_plays_in_place_and_a_second_press_cancels(cx: &mut TestAppContext
             session.media.downloads.user_count() == 0,
             "nothing downloads"
         );
+    });
+}
+
+#[gpui_kit::test]
+fn library_rows_export_their_visible_title_and_respond_to_activation(cx: &mut TestAppContext) {
+    let (app, mut vcx) = new_app(cx);
+    vcx.update(|window, _| window.set_a11y_forced(true));
+    for (tab, id, title) in [
+        (SharedMediaTab::Files, 210u64, "Quarterly report.pdf"),
+        (SharedMediaTab::Links, 240, "Building desktop UIs in Rust"),
+        (SharedMediaTab::Music, 220, "Around the World"),
+    ] {
+        app.update(&mut vcx, |app, cx| {
+            app.demo_fill_shared_media(tab, tab_messages(tab), cx)
+        });
+        vcx.run_until_parked();
+        let row = ("shared-media-item", id);
+        assert!(vcx.update(|window, _| {
+            window
+                .find(row)
+                .label()
+                .is_some_and(|label| label.contains(title))
+        }));
+    }
+    let track = ("shared-media-item", 220u64);
+    vcx.update(|window, cx| {
+        assert_eq!(window.find(track).role(), Some(gpui_kit::Role::Button));
+        window.click(track, cx);
+    });
+    vcx.run_until_parked();
+    app.read_with(&vcx, |app, _| {
+        let target = app.playback.intent.as_ref().map(|intent| &intent.target);
+        assert!(matches!(target, Some(crate::ui::play_intent::PlayTarget::Audio { message, .. }) if message.0 == 220));
     });
 }

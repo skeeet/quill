@@ -496,10 +496,14 @@ impl QuillApp {
             item.kind,
             MediaViewerKind::ImageFile | MediaViewerKind::File
         ) {
+            let local = self
+                .session()
+                .is_some_and(|s| s.has_local_file(item.download_file_id));
             let file = self
                 .session()
                 .and_then(|s| s.media.files.get(&item.download_file_id.0));
             let wanted = item.kind == MediaViewerKind::ImageFile
+                && !local
                 && file.is_none_or(|file| {
                     file.usable_path().is_none()
                         && file.display_size() <= crate::ui::image_decode::READ_BYTES_LIMIT

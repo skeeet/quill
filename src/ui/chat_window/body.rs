@@ -69,8 +69,8 @@ impl QuillApp {
         // Without a conversation there is no compose box to sit above.
         let toast_in_body = viewer_open || topics_only;
         let toast = self
-            .status_toast_in(Some(chat_id), cx)
-            .map(|note| self.chat_window_toast(&note, toast_in_body, window, cx));
+            .status_toast_in(Some(chat_id), window, cx)
+            .map(|note| self.chat_window_toast(&note, chat_id, toast_in_body, window, cx));
         let (composer_toast, body_toast) = if toast_in_body {
             (None, toast)
         } else {
@@ -118,15 +118,23 @@ impl QuillApp {
             .children(column)
             .children(conversation)
             // MED1: fullscreen media viewer over the window's content.
-            .when(viewer_open, |this| {
-                this.child(self.media_viewer_panel(
-                    crate::ui::media_viewer::ViewerPart::Inline,
-                    window,
-                    cx,
-                ))
+            .map(|this| {
+                if viewer_open {
+                    let viewer = self.media_viewer_panel(
+                        crate::ui::media_viewer::ViewerPart::Inline,
+                        window,
+                        cx,
+                    );
+                    this.child(self.with_viewer_focus(
+                        viewer,
+                        body_toast.map(IntoElement::into_any_element),
+                        window,
+                        cx,
+                    ))
+                } else {
+                    this.children(body_toast)
+                }
             })
-            // Above the viewer or the topic list, like the main window's toast.
-            .children(body_toast)
             .children(self.custom_emoji_card(cx))
             .children(self.photo_editor_overlay(cx))
             // M1: right-click message context menu.

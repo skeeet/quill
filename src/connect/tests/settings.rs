@@ -105,6 +105,7 @@ fn a_sound_whose_download_cannot_be_sent_is_not_left_waiting() {
                 id: FileId(31),
                 size: 10,
                 expected_size: 10,
+                remote_unique_id: String::new(),
                 local: crate::telegram::envelope::LocalFileState::from_parts(
                     String::new(),
                     true,

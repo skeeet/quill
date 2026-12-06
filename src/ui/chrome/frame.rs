@@ -1,12 +1,9 @@
 //! Where the conversation's rows and bars sit: a pure function
 //! of the pane's measured width and the pills' measured heights
-//! (docs/decisions/floating-layout.md). Classic caps the normal reading column.
+//! (docs/decisions/floating-layout.md). Classic fills the history pane.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{AnyElement, Bounds, IntoElement, ParentElement, Pixels, Styled, div, px};
-use quill::chat_wide::{ChatLayout, is_chat_wide};
-
-const CLASSIC_READING_WIDTH: f32 = 760.;
 
 /// What the frame is computed from, in interface pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,7 +64,6 @@ impl HistoryInsets {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) enum RowColumn {
     Pane,
-    Classic { adaptive: bool },
     Centred { gutter: f32, column: f32 },
 }
 
@@ -76,13 +72,6 @@ impl RowColumn {
     pub(in crate::ui) fn width_in(self, pane: f32) -> f32 {
         match self {
             Self::Pane => pane,
-            Self::Classic { adaptive } => {
-                if is_chat_wide(adaptive, ChatLayout::for_width(pane)) {
-                    pane
-                } else {
-                    pane.min(CLASSIC_READING_WIDTH)
-                }
-            }
             Self::Centred { gutter, column } => {
                 floating_frame(FrameInput {
                     pane,
@@ -168,11 +157,8 @@ impl PaneFrame {
 /// list's place all read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::ui) enum ConversationFrame {
-    /// Classic: the bars stack above and below the history.
-    Stacked {
-        rows: RowColumn,
-        insets: HistoryInsets,
-    },
+    /// Classic: bars stack above and below the full history pane.
+    Stacked,
     /// Floating: the header and the composer float over the history.
     Floating(Pills),
 }
@@ -191,23 +177,10 @@ pub(in crate::ui) struct Pills {
 }
 
 impl ConversationFrame {
-    pub(in crate::ui) fn stacked(pane: f32, adaptive: bool) -> Self {
-        let rows = RowColumn::Classic { adaptive };
-        let side = px((pane - rows.width_in(pane)) * 0.5);
-        Self::Stacked {
-            rows,
-            insets: HistoryInsets {
-                left: side,
-                right: side,
-                ..HistoryInsets::ZERO
-            },
-        }
-    }
-
     /// The readable column's insets inside the history pane.
     pub(in crate::ui) fn insets(&self) -> HistoryInsets {
         match self {
-            Self::Stacked { insets, .. } => *insets,
+            Self::Stacked => HistoryInsets::ZERO,
             Self::Floating(pills) => pills.insets,
         }
     }
@@ -215,7 +188,7 @@ impl ConversationFrame {
     /// Where a body that is not the list sits: `None` leaves it as it is.
     pub(in crate::ui) fn pane_frame(&self) -> Option<PaneFrame> {
         match self {
-            Self::Stacked { .. } => None,
+            Self::Stacked => None,
             Self::Floating(pills) => Some(PaneFrame {
                 top: pills.insets.top,
                 bottom: pills.insets.bottom,
@@ -236,8 +209,7 @@ impl ConversationFrame {
                 gutter: f32::from(*gutter),
                 column: f32::from(*column),
             },
-            Self::Floating(Pills { column: None, .. }) => RowColumn::Pane,
-            Self::Stacked { rows, .. } => *rows,
+            Self::Floating(Pills { column: None, .. }) | Self::Stacked => RowColumn::Pane,
         }
     }
 }

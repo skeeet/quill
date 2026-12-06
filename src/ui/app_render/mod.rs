@@ -127,7 +127,7 @@ impl Render for QuillApp {
         if super::spoiler_fx::take_text_painted(window) || super::spoiler_fx::revealing() {
             self.request_animation_tick(30, cx);
         }
-        let status_toast = self.status_toast_in(None, cx);
+        let status_toast = self.status_toast_in(None, window, cx);
         let story_editor = self.story_editor_layer(window, cx);
         // The menus' and layers' focus hand-off runs first in
         // `per_window_upkeep`, so a chat window's frame runs its own.
@@ -326,7 +326,9 @@ impl Render for QuillApp {
             }))
             .command_actions(cx)
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| {
-                this.open_search_ui(window, cx);
+                if !this.settings_search_shortcut(window, cx) {
+                    this.open_search_ui(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CancelSearch, window, cx| {
                 this.cancel_search(window, cx);
@@ -352,7 +354,8 @@ impl Render for QuillApp {
             .child(main_title_bar(
                 self.pane_mode(),
                 self.control_size(),
-                self.global_search_fallback_visible(),
+                self.global_search_fallback_visible()
+                    .then(|| self.search_ui.title_trigger.clone()),
                 self.title_bar_update_button(cx),
                 // kit Phase 7: the in-window menu bar on Linux/Windows leads
                 // the title row (macOS uses the native menu bar installed by
@@ -505,17 +508,26 @@ impl Render for QuillApp {
             .when_some(self.instant_view_overlay(cx), |this, overlay| {
                 this.child(overlay)
             })
-            .when(self.viewer.state.is_open(), |this| {
-                this.child(self.media_viewer_overlay(window, cx))
-            })
-            .children(self.first_run_window_cover(cx))
-            // Live: the latest status note is a transient toast floating
-            // above the composer — no layout shift, no click capture, gone
-            // after a few seconds. It paints above the media viewer too
-            // ("Saved to Downloads", "Frame copied"), clear of its controls.
-            .when_some(status_toast, |this, note| {
-                let insets = self.toast_insets(window, cx);
-                this.child(self.status_toast_layer(&note, insets, cx))
+            .map(|this| {
+                let cover = self.first_run_window_cover(cx);
+                // A toast above the viewer belongs to the same foreground
+                // Tab scope as the viewer, away from the covered workspace.
+                let toast = status_toast.map(|note| {
+                    let insets = self.toast_insets(window, cx);
+                    self.status_toast_layer(&note, None, insets, window, cx)
+                        .into_any_element()
+                });
+                if self.viewer.state.is_open() {
+                    let viewer = self.media_viewer_overlay(window, cx);
+                    this.child(self.with_viewer_focus(
+                        viewer,
+                        cover.into_iter().chain(toast),
+                        window,
+                        cx,
+                    ))
+                } else {
+                    this.children(cover).children(toast)
+                }
             })
             .children(self.custom_emoji_card(cx))
             .children(self.photo_editor_overlay(cx))

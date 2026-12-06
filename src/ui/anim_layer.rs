@@ -99,6 +99,10 @@ fn next_seq() -> u64 {
 
 /// Paints time-driven content into the given bounds.
 pub(super) type PaintFn = Rc<dyn Fn(Bounds<Pixels>, &mut Window)>;
+/// Frame rate of a settling painter (`0` once idle).
+pub(super) type FpsFn = Rc<dyn Fn() -> u32>;
+/// Paints clock-driven content using GPUI's deterministic `App` clock.
+pub(super) type DrivenPaintFn = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &App)>;
 /// Builds the element the layer draws, afresh each frame, told whether
 /// the pointer is on the item.
 pub(super) type BuildFn = Rc<dyn Fn(bool) -> Option<AnyElement>>;
@@ -110,6 +114,8 @@ pub(super) enum Content {
     Frames(StickerView),
     /// Clock-driven drawing (spoiler specks, typing dots) at `fps`.
     Paint { paint: PaintFn, fps: u32 },
+    /// Clock-driven drawing whose frame rate drops to `0` once settled.
+    DrivenPaint { paint: DrivenPaintFn, fps: FpsFn },
     /// A live tile (an inline video and the badges over it), rebuilt from
     /// the player's current frame; the row draws the same tile from the
     /// frame it rendered with, underneath.
@@ -124,6 +130,7 @@ impl Content {
         match self {
             Content::Frames(view) => view.fps(),
             Content::Paint { fps, .. } | Content::Tile { fps, .. } => *fps,
+            Content::DrivenPaint { fps, .. } => fps(),
             Content::Mirror { .. } => 0,
         }
     }
@@ -132,6 +139,7 @@ impl Content {
         match self {
             Content::Frames(view) => view.changes_in(draw),
             Content::Paint { .. } | Content::Tile { .. } => true,
+            Content::DrivenPaint { fps, .. } => fps() > 0,
             Content::Mirror { .. } => false,
         }
     }
@@ -142,10 +150,15 @@ impl Content {
 
     /// Draw it where the slice paints it (an occluder covers it, or no
     /// layer draws it). Tiles and mirrors are the row's own children.
-    fn paint_inline(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+    fn paint_inline(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: Option<&App>) {
         match self {
             Content::Frames(view) => view.paint(bounds, window),
             Content::Paint { paint, .. } => paint(bounds, window),
+            Content::DrivenPaint { paint, .. } => {
+                if let Some(cx) = cx {
+                    paint(bounds, window, cx);
+                }
+            }
             Content::Tile { .. } | Content::Mirror { .. } => {}
         }
     }
@@ -360,7 +373,7 @@ impl Layer {
         }
         let inline = self.occluded(visible);
         if inline {
-            content.paint_inline(bounds, window);
+            content.paint_inline(bounds, window, None);
         }
         let Some(index) = self.register(content, bounds, mask, None, None) else {
             return;
@@ -513,6 +526,7 @@ impl Layer {
                 window.with_content_mask(Some(item.mask), |window| match &item.content {
                     Content::Frames(view) => view.paint(item.bounds, window),
                     Content::Paint { paint, .. } => paint(item.bounds, window),
+                    Content::DrivenPaint { paint, .. } => paint(item.bounds, window, cx),
                     Content::Tile { .. } | Content::Mirror { .. } => {
                         if let Some(element) = built.get_mut(ix).and_then(Option::as_mut) {
                             window.with_text_style(item.text.clone(), |window| {
@@ -547,6 +561,21 @@ pub(super) fn painter(fps: u32, paint: impl Fn(Bounds<Pixels>, &mut Window) + 's
         Content::Paint {
             paint: Rc::new(paint),
             fps,
+        },
+        None,
+    )
+}
+
+/// Clock-driven drawing whose frame rate drops to `0` once its motion
+/// settles, so the layer stops ticking when idle.
+pub(super) fn driven_painter(
+    fps: impl Fn() -> u32 + 'static,
+    paint: impl Fn(Bounds<Pixels>, &mut Window, &App) + 'static,
+) -> Layered {
+    Layered::new(
+        Content::DrivenPaint {
+            paint: Rc::new(paint),
+            fps: Rc::new(fps),
         },
         None,
     )
@@ -700,7 +729,7 @@ impl Element for Layered {
             UNDER_LAYER.with(|flag| flag.set(outer));
         }
         if !drawn_by_layer {
-            self.content.paint_inline(bounds, window);
+            self.content.paint_inline(bounds, window, Some(cx));
         }
     }
 }

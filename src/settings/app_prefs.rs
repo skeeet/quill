@@ -54,6 +54,24 @@ pub fn app_prefs_paths(app_root: &Path) -> AccountPaths {
     AccountPaths::in_folder(app_prefs_dir(app_root))
 }
 
+/// An explicit opt-in, shared by every account in this app data directory.
+const AUTOMATIC_UPDATES_FILE: &str = "automatic_updates.json";
+
+pub fn automatic_updates() -> bool {
+    safe_app_root().is_some_and(|root| automatic_updates_at(&root))
+}
+
+fn automatic_updates_at(app_root: &Path) -> bool {
+    let paths = AccountPaths::in_folder(app_prefs_dir(app_root));
+    load_json_prefs(&paths, AUTOMATIC_UPDATES_FILE)
+}
+
+pub fn set_automatic_updates(enabled: bool) -> std::io::Result<()> {
+    let root = safe_app_root().ok_or_else(|| std::io::Error::other("no app data directory"))?;
+    // A restart immediately after changing the switch must see the new value.
+    write_json_atomic(&app_prefs_dir(&root).join(AUTOMATIC_UPDATES_FILE), &enabled)
+}
+
 /// Move the app's prefs from `accounts/primary/` into `<app root>/app`.
 ///
 /// Each item moves on its own, by rename (copy then remove when a rename
@@ -189,6 +207,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn updater_requires_a_saved_opt_in() -> std::io::Result<()> {
+        let root = tmp_root("automatic-updates");
+        let path = app_prefs_dir(&root).join(AUTOMATIC_UPDATES_FILE);
+        assert!(!automatic_updates_at(&root));
+        write_json_atomic(&path, &true)?;
+        assert!(automatic_updates_at(&root));
+        write_json_atomic(&path, &false)?;
+        assert!(!automatic_updates_at(&root));
+        fs::write(path, b"{incomplete")?;
+        assert!(!automatic_updates_at(&root));
+        fs::remove_dir_all(root)
     }
 
     fn primary(root: &Path) -> PathBuf {

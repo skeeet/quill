@@ -9,6 +9,7 @@
 //! bottom corner or a profile cover is cut by the card's corners.
 
 use super::radius::card_in;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::theme::Theme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -28,7 +29,7 @@ pub(in crate::ui) fn list_frame<E: Styled + FluentBuilder>(
             .border_r_1()
             .border_color(theme.border)
             .bg(theme.sidebar),
-        Look::Cards => surface(this, chrome, theme, glass),
+        Look::Cards => surface_with_edge(this, chrome, theme, glass, list_edge(chrome, theme)),
     }
 }
 
@@ -67,7 +68,7 @@ pub(in crate::ui) fn rail_frame<E: Styled + FluentBuilder>(
             .border_color(theme.border),
         Look::Cards => {
             let this = this.rounded_l(card_in(chrome.metrics, theme));
-            match (glass, card_edge(chrome, theme)) {
+            match (glass, list_edge(chrome, theme)) {
                 (Some(_), _) => this,
                 (None, Some(edge)) => this
                     .bg(theme.sidebar)
@@ -167,6 +168,11 @@ fn card_edge(chrome: &Chrome, theme: &Theme) -> Option<Hsla> {
     }
 }
 
+/// The leading navigation card keeps a defined edge even on a light canvas.
+fn list_edge(chrome: &Chrome, theme: &Theme) -> Option<Hsla> {
+    card_edge(chrome, theme).or_else(|| Some(theme.border.opacity(0.6)))
+}
+
 /// The column resize handle: Classic's lights its line on hover; between
 /// cards there is no line to light.
 pub(in crate::ui) fn resize_handle<E: InteractiveElement>(
@@ -243,16 +249,22 @@ pub(super) fn surface<E: Styled + FluentBuilder>(
     theme: &Theme,
     glass: Option<&LensStyle>,
 ) -> E {
+    surface_with_edge(this, chrome, theme, glass, card_edge(chrome, theme))
+}
+
+fn surface_with_edge<E: Styled + FluentBuilder>(
+    this: E,
+    chrome: &Chrome,
+    theme: &Theme,
+    glass: Option<&LensStyle>,
+    edge: Option<Hsla>,
+) -> E {
     let this = this.rounded(card_in(chrome.metrics, theme));
     match glass {
         Some(_) => this,
-        None => this.bg(theme.sidebar).map(|this| match chrome.edge {
-            Edge::Hairline => this.border_1().border_color(theme.border),
-            // A near-black card on a dark wallpaper has no outline of its
-            // own and its shadow does not show: a faint light edge keeps it.
-            Edge::None if theme.is_dark() => this.border_1().border_color(DARK_CARD_EDGE),
-            Edge::None => this,
-        }),
+        None => this
+            .bg(theme.sidebar)
+            .when_some(edge, |this, edge| this.border_1().border_color(edge)),
     }
 }
 
@@ -382,10 +394,9 @@ pub(in crate::ui) fn app_caption(label: AnyElement, strip: Look) -> AnyElement {
     }
 }
 
-/// How the title strip's own buttons (Search, the update pill) sit over
-/// the window: bare on Classic's strip; in Floating, where the wallpaper
-/// runs under the strip, on a pill of the cards' fill or glass, so they
-/// read over any wallpaper.
+/// How update and demo controls sit over the title strip. Floating gives
+/// them a card or glass surface over the wallpaper. Search uses its own
+/// toolbar button treatment.
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct StripActions {
     chrome: Chrome,
@@ -397,12 +408,25 @@ impl StripActions {
         Self { chrome, glass }
     }
 
+    pub(in crate::ui) fn inset<E: Styled>(self, row: E) -> E {
+        match self.chrome.metrics.look {
+            Look::Lines => row,
+            Look::Cards => row.mr_2(),
+        }
+    }
+
+    /// The global search fallback needs a readable button over Floating's wallpaper.
+    pub(in crate::ui) fn search_button(self, button: Button, label: &'static str) -> Button {
+        match self.chrome.metrics.look {
+            Look::Lines => button,
+            Look::Cards => button.label(label).compact().secondary(),
+        }
+    }
+
     pub(in crate::ui) fn frame<E: Styled + FluentBuilder>(self, this: E, theme: &Theme) -> E {
         match self.chrome.metrics.look {
             Look::Lines => this,
-            Look::Cards => pill(this, &self.chrome, theme, self.glass.as_ref())
-                .rounded_full()
-                .mr_2(),
+            Look::Cards => pill(this, &self.chrome, theme, self.glass.as_ref()).rounded_full(),
         }
     }
 }

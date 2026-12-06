@@ -87,6 +87,25 @@ fn centered_top(top: Pixels, height: Pixels, viewport: Pixels, max: Pixels) -> P
     (top - (viewport - height) / 2.).clamp(px(0.), max.max(px(0.)))
 }
 
+/// Reveal a laid-out search result with the smallest vertical adjustment.
+pub(super) fn reveal_search_hit(scroll: &ScrollHandle, row: Bounds<Pixels>) -> bool {
+    let viewport = scroll.bounds();
+    let offset = scroll.offset();
+    let adjustment = if row.top() < viewport.top() || row.size.height > viewport.size.height {
+        viewport.top() - row.top()
+    } else if row.bottom() > viewport.bottom() {
+        viewport.bottom() - row.bottom()
+    } else {
+        return false;
+    };
+    let y = (offset.y + adjustment).clamp(-scroll.max_offset().y.max(px(0.)), px(0.));
+    if y == offset.y {
+        return false;
+    }
+    scroll.set_offset(point(offset.x, y));
+    true
+}
+
 impl Arrival {
     #[cfg(test)]
     #[cfg(feature = "demo-capture")]

@@ -4,8 +4,8 @@ use crate::ui::shell::QuillShell;
 use crate::ui::status_note::NoteKind;
 use futures_channel::oneshot;
 use gpui_kit::component::Root;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::test::{ClickOptions, TestWindowExt};
+use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext, point, px, size};
 use quill::lang::{keys, tr};
 use quill::platform::{OsOpen, os_launch_attempts, script_next_os_open};
 
@@ -228,11 +228,7 @@ fn help_that_could_not_open_says_so(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn a_saved_toast_whose_folder_could_not_open_says_so(cx: &mut TestAppContext) {
-    crate::ui::app_render::pin_toasts_for_tests();
-    let (app, mut vcx) = new_app(cx);
-    let vcx = &mut vcx;
+fn show_saved_file_toast(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) {
     app.update(vcx, |app, cx| {
         app.set_note(
             crate::ui::status_note::StatusNote::info("Saved to Downloads")
@@ -240,9 +236,42 @@ fn a_saved_toast_whose_folder_could_not_open_says_so(cx: &mut TestAppContext) {
         );
         cx.notify();
     });
-    vcx.update(|window, cx| window.render_frame(cx));
-    script_next_os_open(OsOpen::Answered(false));
-    vcx.update(|window, cx| window.click("status-toast", cx));
+    vcx.update(|window, cx| {
+        window.set_a11y_forced(true);
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_saved_toast_reveals_only_from_its_named_button(cx: &mut TestAppContext) {
+    crate::ui::app_render::pin_toasts_for_tests();
+    let (app, mut vcx) = new_app(cx);
+    let vcx = &mut vcx;
+    show_saved_file_toast(&app, vcx);
+    let (answer, answered) = oneshot::channel();
+    script_next_os_open(OsOpen::Pending(answered));
+    vcx.update(|window, cx| {
+        window.click_with_options(
+            "status-toast",
+            ClickOptions::new().with_offset(point(px(8.), px(10.))),
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        note(&app, vcx).0,
+        "Saved to Downloads",
+        "the body leaves the action available"
+    );
+    vcx.update(|window, cx| {
+        let action = window.find("status-toast-action");
+        assert_eq!(action.label(), Some(tr(keys::Q_MISC_SHOW_IN_FOLDER)));
+        assert_ne!(action.focused(), Some(true));
+        window.click("status-toast-action", cx);
+    });
+    vcx.run_until_parked();
+    assert!(note(&app, vcx).0.is_empty());
+    assert!(answer.send(false).is_ok());
     vcx.run_until_parked();
     assert_eq!(
         note(&app, vcx),
@@ -251,4 +280,30 @@ fn a_saved_toast_whose_folder_could_not_open_says_so(cx: &mut TestAppContext) {
             NoteKind::Error
         )
     );
+}
+
+#[gpui_kit::test]
+fn the_saved_file_toast_action_can_be_reached_and_activated_by_keyboard(cx: &mut TestAppContext) {
+    crate::ui::app_render::pin_toasts_for_tests();
+    let (app, mut vcx) = new_app(cx);
+    let vcx = &mut vcx;
+    show_saved_file_toast(&app, vcx);
+    let (answer, answered) = oneshot::channel();
+    script_next_os_open(OsOpen::Pending(answered));
+    vcx.update(|window, cx| {
+        for _ in 0..64 {
+            if window.find("status-toast-action").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("status-toast-action").focused(), Some(true));
+        window.press("enter", cx);
+    });
+    vcx.run_until_parked();
+    assert!(note(&app, vcx).0.is_empty());
+    assert!(answer.send(true).is_ok());
+    vcx.run_until_parked();
+    assert!(note(&app, vcx).0.is_empty());
 }

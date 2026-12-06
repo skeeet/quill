@@ -162,7 +162,8 @@ impl QuillApp {
         if !self.agent_may_open(open.chat_id) {
             return false;
         }
-        let Some(open) = self.route_chat_open(open, cx) else {
+        let super::chat_window::ChatOpenRoute::InPlace(open) = self.route_chat_open(open, cx)
+        else {
             return false;
         };
         let super::chat_window::ChatOpen {
@@ -173,7 +174,7 @@ impl QuillApp {
             reply,
             topic,
             carry,
-        } = open;
+        } = *open;
         self.flush_leaving_draft(cx);
         // A reply aimed at this chat from another one survives the draft
         // restore below ("Reply in Another Chat").
@@ -608,6 +609,7 @@ impl QuillApp {
     pub(super) fn open_folder_tab(&mut self, folder: Option<i32>, cx: &mut Context<Self>) {
         self.set_chat_list_view(ChatListFilter::All, folder);
         self.chat_list.tab = SidebarTab::Chats;
+        let mut had_error = false;
         if let (Some(live), Some(folder_id)) = (self.live.as_mut(), folder)
             && let Err(err) = live.driver.load_folder_chats(folder_id)
         {
@@ -615,10 +617,15 @@ impl QuillApp {
                 keys::Q_NOTES_FAILED_FOLDER,
                 &err,
             )));
+            had_error = true;
         }
         // A shared folder: has its owner added chats?
         self.poll_folder_new_chats();
-        cx.notify();
+        if had_error {
+            cx.notify();
+        } else {
+            self.notify_chat_list(cx);
+        }
     }
 
     /// Pinned drag, pointer moved (tdesktop `updateReorderPinned`): the

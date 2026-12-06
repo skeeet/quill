@@ -255,7 +255,11 @@ impl QuillApp {
         // Animations stop behind another app and resume on activation:
         // update the gate now and redraw (the content asks for ticks again).
         cx.observe_window_activation(window, |this, window, cx| {
-            let active = window.is_window_active() || super::frame_clock::assume_active();
+            let window_active = window.is_window_active();
+            if !window_active {
+                this.status_toast_window_deactivated(None, cx);
+            }
+            let active = window_active || super::frame_clock::assume_active();
             if active {
                 quill::wake::poke_on_activation();
             }

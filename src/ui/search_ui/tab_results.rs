@@ -4,6 +4,7 @@
 //! and the "Load more" row of a paged list.
 
 use super::*;
+use crate::ui::chat_list_keys::SearchRow;
 use crate::ui::scroll_load::scrolled_near_end;
 use crate::ui::status_note::StatusNote;
 use quill::agent::ui_driver::redact;
@@ -64,7 +65,9 @@ impl QuillApp {
                        heading: &str,
                        rows: Vec<(ChatId, String, String)>,
                        cx: &mut Context<Self>| {
+            let keys = rows.iter().map(|(id, ..)| SearchRow::Chat(*id)).collect();
             let mut block = div()
+                .on_children_prepainted(self.chat_list.keys.section_bounds_recorder(keys))
                 .id(id)
                 .flex()
                 .flex_col()
@@ -72,23 +75,22 @@ impl QuillApp {
                 .child(div().text_xs().font_semibold().child(heading.to_string()));
             for (chat_id, title, preview) in rows {
                 let photo = self.chat_photo_for_row(chat_id);
-                block = block.child(
-                    search_result_row(
-                        (prefix, chat_id.0 as u64),
-                        title,
-                        preview,
-                        None,
-                        "",
-                        photo,
-                        self.list_row_corners(cx),
-                        cx,
-                        move |this, window, cx| {
-                            this.select_search_chat(chat_id, window, cx);
-                            this.focus_clicked_chat(chat_id, window, cx);
-                        },
-                    )
-                    .a11y_tag(redact::chat_tag(chat_id.0)),
-                );
+                let row = search_result_row(
+                    (prefix, chat_id.0 as u64),
+                    title,
+                    preview,
+                    None,
+                    "",
+                    photo,
+                    self.list_row_corners(cx),
+                    cx,
+                    move |this, window, cx| {
+                        this.select_search_chat(chat_id, window, cx);
+                        this.focus_clicked_chat(chat_id, window, cx);
+                    },
+                )
+                .a11y_tag(redact::chat_tag(chat_id.0));
+                block = block.child(self.chat_search_nav_row(row, SearchRow::Chat(chat_id), cx));
             }
             block
         };
@@ -162,9 +164,12 @@ impl QuillApp {
         }
         let starts = media_month_starts(&rows);
         let muted = cx.theme().muted_foreground;
-        let mut block = div().id("search-media").flex().flex_col();
+        let mut block = div().flex().flex_col();
+        let mut keys = Vec::with_capacity(rows.len());
+        let mut heading_count = 0;
         for (index, row) in rows.into_iter().enumerate() {
             if let Some((_, month)) = starts.iter().find(|(start, _)| *start == index) {
+                heading_count += 1;
                 block = block.child(
                     div()
                         .id(("search-media-month", index as u64))
@@ -184,9 +189,17 @@ impl QuillApp {
                 .get(&row.chat_id.0)
                 .map(|chat| chat.title.clone())
                 .unwrap_or_else(|| format!("chat {}", row.chat_id.0));
-            block = block.child(self.search_media_row(row, chat_title, cx));
+            let key = SearchRow::Message(row.chat_id, row.message_id);
+            keys.push((index + heading_count, key));
+            let result = self.search_media_row(row, chat_title, cx);
+            block = block.child(self.chat_search_nav_row(result, key, cx));
         }
-        Some(block.into_any_element())
+        Some(
+            block
+                .on_children_prepainted(self.chat_list.keys.indexed_search_bounds_recorder(keys))
+                .id("search-media")
+                .into_any_element(),
+        )
     }
 
     fn search_media_row(
@@ -194,7 +207,7 @@ impl QuillApp {
         row: SearchMediaRow,
         chat_title: String,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let SearchMediaRow {
             chat_id,
             message_id,

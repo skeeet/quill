@@ -187,8 +187,10 @@ fn the_photo_viewer_opens_above_the_modal(cx: &mut TestAppContext) {
     let vcx = &mut vcx;
     vcx.run_until_parked();
     let top = |app: &Entity<QuillApp>, vcx: &mut VisualTestContext| {
-        app.read_with(vcx, |app, _| {
-            app.topmost_esc_layer().map(|layer| layer.name)
+        vcx.update(|window, cx| {
+            app.read(cx)
+                .topmost_esc_layer(window, cx)
+                .map(|layer| layer.name)
         })
     };
     assert_eq!(top(&app, vcx), Some("profile-modal"));

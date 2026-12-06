@@ -1,9 +1,9 @@
 //! The colours of a chat row, chosen once from whether it is the open
 //! chat's row and how the layout draws that row (`SelectedRow`): Classic's
-//! tint, or Floating's solid accent row (docs/decisions/floating-layout.md).
+//! tint, or Floating's tinted surface with a selection mark (docs/decisions/floating-layout.md).
 
+use gpui_kit::Hsla;
 use gpui_kit::component::theme::ThemeColor;
-use gpui_kit::{Hsla, Rgba};
 use quill::layout_style::SelectedRow;
 
 use super::selected_secondary_fg;
@@ -13,34 +13,13 @@ use crate::ui::chat_theme::accent;
 pub(in crate::ui) fn open_row_hover_fill(selected: SelectedRow, theme: &ThemeColor) -> Hsla {
     match selected {
         SelectedRow::Tint => theme.primary.opacity(0.3),
-        SelectedRow::Solid => solid_fill(theme),
+        SelectedRow::Card => floating_selection_fill(theme),
     }
 }
 
-/// The solid row's fill: the accent, darkened or lightened (hue kept)
-/// until its text and secondary text keep WCAG AA on it. Some accents
-/// (a light blue under white text) are 3.7:1 as they are.
-fn solid_fill(theme: &ThemeColor) -> Hsla {
-    let fill = rgb_of(theme.primary);
-    let text = rgb_of(theme.primary_foreground);
-    let moved = quill::theme_colorize::readable(fill, text, SOLID_CONTRAST);
-    if moved == fill {
-        return theme.primary;
-    }
-    let rgba = Rgba {
-        r: ((moved >> 16) & 0xff) as f32 / 255.,
-        g: ((moved >> 8) & 0xff) as f32 / 255.,
-        b: (moved & 0xff) as f32 / 255.,
-        a: 1.,
-    };
-    Hsla::from(rgba)
-}
-
-/// An opaque colour as 0xRRGGBB.
-fn rgb_of(color: Hsla) -> u32 {
-    let c = Rgba::from(color);
-    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
-    (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b)
+/// The Floating selection stays subordinate to the conversation's accent.
+pub(in crate::ui) fn floating_selection_fill(theme: &ThemeColor) -> Hsla {
+    theme.sidebar.blend(theme.primary.opacity(0.20))
 }
 
 /// The open row's hover fill on a tinted row (a forum's topic rows keep
@@ -89,7 +68,11 @@ pub(in crate::ui) fn unread_badge_colors(
 /// Muted counts use the row's fill with a thin readable outline.
 /// The outline carries the boundary contrast; the number has its own
 /// stronger contrast target on the same surface.
-pub(super) fn muted_count_colors(ink: BadgeInk, preferred: Hsla, surface: Hsla) -> (Hsla, Hsla) {
+pub(in crate::ui) fn muted_count_colors(
+    ink: BadgeInk,
+    preferred: Hsla,
+    surface: Hsla,
+) -> (Hsla, Hsla) {
     use crate::ui::chat_theme::readable_on;
     let preferred = match ink {
         BadgeInk::Own => preferred,
@@ -114,6 +97,8 @@ pub(in crate::ui) struct RowInk {
     pub open_hover: Option<(Hsla, Hsla)>,
     /// The title's colour, where the row sets one.
     pub title: Option<Hsla>,
+    /// A narrow leading mark for the open chat on a Floating card.
+    pub selection_mark: Option<Hsla>,
     /// Time, preview and glyphs.
     pub secondary: Hsla,
     /// The preview's sender name.
@@ -140,6 +125,7 @@ impl RowInk {
                 fill: rest_fill,
                 open_hover: None,
                 title: None,
+                selection_mark: None,
                 secondary: muted_fg,
                 sender: accent().into(),
                 activity: theme.primary,
@@ -155,6 +141,7 @@ impl RowInk {
                         theme.primary.opacity(0.4),
                     )),
                     title: None,
+                    selection_mark: None,
                     secondary,
                     sender: secondary,
                     activity: theme.primary,
@@ -162,18 +149,21 @@ impl RowInk {
                     badges: BadgeInk::Own,
                 }
             }
-            (true, SelectedRow::Solid) => {
-                let text = theme.primary_foreground;
-                let fill = solid_fill(theme);
+            (true, SelectedRow::Card) => {
+                use crate::ui::chat_theme::readable_on;
+                let fill = floating_selection_fill(theme);
+                let title = readable_on(theme.sidebar_foreground, fill, 4.5);
+                let secondary = readable_on(title.opacity(0.78), fill, 4.5);
                 Self {
                     fill,
                     open_hover: Some((fill, fill)),
-                    title: Some(text),
-                    secondary: text.opacity(SOLID_SECONDARY_ALPHA),
-                    sender: text,
-                    activity: text,
+                    title: Some(title),
+                    selection_mark: Some(readable_on(theme.primary, fill, 3.)),
+                    secondary,
+                    sender: secondary,
+                    activity: title,
                     ring: fill,
-                    badges: BadgeInk::OnFill { fill, text },
+                    badges: BadgeInk::Own,
                 }
             }
         }
@@ -198,13 +188,6 @@ impl RowInk {
         }
     }
 }
-
-/// Secondary text on the solid row: the row's text colour, softened.
-const SOLID_SECONDARY_ALPHA: f32 = 0.9;
-
-/// How far the solid fill keeps from its text, so that the softened
-/// secondary text still keeps 4.5:1.
-const SOLID_CONTRAST: f64 = 5.4;
 
 #[cfg(test)]
 #[path = "row_ink_tests.rs"]

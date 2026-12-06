@@ -15,5 +15,8 @@ pub use disk_pauses::{DiskPauses, PauseKey};
 pub(crate) use download_extras::DownloadExtras;
 pub use downloads::*;
 pub use file_map::*;
-pub use folder_saves::{FolderSaveDue, FolderSaves, SaveTarget};
+pub use folder_saves::{
+    FolderSaveDue, FolderSaves, SaveTarget, forget_saved_documents, has_saved_documents,
+    load_saved_documents, save_saved_documents,
+};
 pub use state::*;

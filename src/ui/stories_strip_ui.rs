@@ -292,23 +292,34 @@ impl QuillApp {
         }
     }
 
+    /// Reserve the stack's full width through both Search states and while the
+    /// strip fades in and out. The search field stays in the same place.
+    pub(super) fn story_compact_stack_width(&self) -> Option<Pixels> {
+        self.story_strip_available().then(|| {
+            let shown = metrics::compact_count(self.stories.strip.tiles.len());
+            px(metrics::compact_width(shown) + 4.)
+        })
+    }
+
     /// The collapsed strip: up to three overlapping avatars beside the
     /// search field, fading in as the expanded strip scrolls away.
-    /// `None` while expanded or with no stories. Width follows the
-    /// opacity, so the search field gives way smoothly.
-    pub(super) fn story_compact_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let tiles = &self.stories.strip.tiles;
-        if !self.story_strip_available() {
-            return None;
-        }
+    pub(super) fn story_compact_stack(
+        &self,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let opacity = self.story_stack_opacity();
         if opacity <= 0.0 {
             return None;
         }
+        let tiles = &self.stories.strip.tiles;
         let shown = metrics::compact_count(tiles.len());
-        let width = metrics::compact_width(shown);
         let muted = cx.theme().muted_foreground;
-        let mut stack = div().flex().flex_none().items_center().h(px(40.));
+        let mut stack = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(self.row_density().search_field));
         for (i, tile) in tiles.iter().take(shown).enumerate() {
             let avatar = match tile.ring {
                 Some(ring) => super::story_ring::with_story_ring(
@@ -333,13 +344,14 @@ impl QuillApp {
         Some(
             div()
                 .id("story-compact")
+                .test_support()
                 .role(gpui_kit::Role::Button)
                 .aria_label(tr(keys::Q_MEDIA_SHOW_STORIES))
                 .tab_index(0)
                 .cursor_pointer()
                 .flex_none()
                 .overflow_hidden()
-                .w(px((width + 4.) * opacity))
+                .w(width * opacity)
                 .opacity(opacity)
                 .child(stack)
                 .on_click(cx.listener(|this, _, _, cx| this.expand_story_strip(cx)))

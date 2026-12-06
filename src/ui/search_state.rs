@@ -1,12 +1,15 @@
 //! Search fields: global search and search in chat.
 #![deny(clippy::indexing_slicing)]
 
+use super::chat_list_state::SidebarTab;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::*;
 
 pub(crate) struct SearchUi {
     pub(super) input: Entity<TextareaState>,
     pub(super) chat_input: Entity<TextareaState>,
+    pub(super) title_trigger: FocusHandle,
+    pub(super) global_return: GlobalSearchReturn,
     /// The "From:" picker's filter field, shown in place of `chat_input`
     /// while a sender is chosen.
     pub(super) member_input: Entity<TextareaState>,
@@ -29,6 +32,20 @@ pub(crate) struct SearchUi {
     pub(super) debounce: Debounce,
 }
 
+/// Where to return when the temporary global Search closes.
+#[derive(Default)]
+pub(super) struct GlobalSearchReturn {
+    pub(super) entry: GlobalSearchEntry,
+    pub(super) tab: SidebarTab,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum GlobalSearchEntry {
+    #[default]
+    Workspace,
+    TitleBar,
+}
+
 /// The pending commit of a typed query. The driver's token still decides
 /// whether a fired timer is the newest.
 pub(super) struct Debounce {
@@ -49,10 +66,13 @@ impl SearchUi {
         search_input: Entity<TextareaState>,
         chat_search_input: Entity<TextareaState>,
         member_search_input: Entity<TextareaState>,
+        title_trigger: FocusHandle,
     ) -> Self {
         Self {
             input: search_input,
             chat_input: chat_search_input,
+            title_trigger,
+            global_return: GlobalSearchReturn::default(),
             member_input: member_search_input,
             channels_expanded: false,
             results_scroll: ScrollHandle::new(),

@@ -54,6 +54,7 @@ impl Session {
         }
         if matches!(state, AuthorizationState::LoggingOut) {
             self.settle_account_requests();
+            self.media.folder_saves.clear_persisted();
             self.calls.add_people_search = ShareSearch::default();
             self.calls.clear_invite_results();
             self.search.search.close();

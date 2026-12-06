@@ -156,6 +156,7 @@ enum Start {
 fn on_start(
     exe: &Path,
     relaunch: &[String],
+    automatic_updates: bool,
     can_install: impl FnOnce(&Path) -> Result<(), super::Unavailable>,
     launch: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Start {
@@ -172,6 +173,9 @@ fn on_start(
     }
     for claim in stale {
         discard_stale(claim, exe);
+    }
+    if !automatic_updates {
+        return Start::Run;
     }
     let ready = files
         .into_iter()
@@ -219,7 +223,13 @@ pub fn apply_on_start(args: &[String]) -> bool {
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     let relaunch = crate::start_files::relaunch_args(args.get(1..).unwrap_or_default(), &cwd);
-    on_start(&exe, &relaunch, installable, super::launch_helper) == Start::Exit
+    on_start(
+        &exe,
+        &relaunch,
+        crate::settings::automatic_updates(),
+        installable,
+        super::launch_helper,
+    ) == Start::Exit
 }
 
 #[cfg(test)]
@@ -362,12 +372,40 @@ mod tests {
         let start = on_start(
             &exe,
             &[],
+            true,
             |_| panic!("no write probe without a staged update"),
             |_| panic!("no helper"),
         );
         assert_eq!(start, Start::Run);
         assert!(dir.join(format!("{TEMP_PREFIX}9-1.0.0-1.archive")).exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opt_out_leaves_a_staged_update_uninstalled() -> std::io::Result<()> {
+        let dir = temp("opt-out");
+        let exe = dir.join("quill");
+        let plan = stage(&dir, &exe, "999.0.0", "ready");
+        let probed = Cell::new(false);
+        let handed_off = Cell::new(false);
+        let start = on_start(
+            &exe,
+            &[],
+            false,
+            |_| {
+                probed.set(true);
+                Ok(())
+            },
+            |_| {
+                handed_off.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(start, Start::Run);
+        assert!(!probed.get());
+        assert!(!handed_off.get());
+        assert!(plan.exists());
+        fs::remove_dir_all(dir)
     }
 
     #[test]
@@ -380,6 +418,7 @@ mod tests {
         let start = on_start(
             &exe,
             &relaunch,
+            true,
             |_| Ok(()),
             |claim| {
                 handed = Some(claim.to_path_buf());
@@ -399,6 +438,7 @@ mod tests {
         let second = on_start(
             &exe,
             &[],
+            true,
             |_| Ok(()),
             |_| {
                 helpers.set(helpers.get() + 1);
@@ -437,6 +477,7 @@ mod tests {
             let start = on_start(
                 &exe,
                 &[],
+                true,
                 |_| Ok(()),
                 |_| panic!("no helper for a dead claim"),
             );
@@ -452,7 +493,7 @@ mod tests {
             assert_eq!(failed.release.version, "999.0.0");
             // The next start opens normally too.
             assert_eq!(
-                on_start(&exe, &[], |_| Ok(()), |_| panic!("nothing left")),
+                on_start(&exe, &[], true, |_| Ok(()), |_| panic!("nothing left")),
                 Start::Run
             );
             fs::remove_dir_all(dir).unwrap();
@@ -463,7 +504,7 @@ mod tests {
     fn a_claim_just_handed_off_is_left_to_its_helper() {
         let (dir, claim) = abandoned("fresh-claim", "claim", Duration::ZERO);
         let exe = dir.join("quill");
-        let start = on_start(&exe, &[], |_| Ok(()), |_| panic!("no second helper"));
+        let start = on_start(&exe, &[], true, |_| Ok(()), |_| panic!("no second helper"));
         assert_eq!(start, Start::Exit);
         assert!(claim.exists());
         assert!(receipt(&exe).is_none());
@@ -478,6 +519,7 @@ mod tests {
         let start = on_start(
             &exe,
             &[],
+            true,
             |_| Ok(()),
             |_| Err(std::io::Error::other("spawn failed")),
         );
@@ -502,7 +544,7 @@ mod tests {
         let plan = stage(&dir, &exe, "999.0.0", "a");
         chmod(&plan, 0o666);
         assert!(ready(&dir).is_empty());
-        let start = on_start(&exe, &[], |_| Ok(()), |_| panic!("no helper"));
+        let start = on_start(&exe, &[], true, |_| Ok(()), |_| panic!("no helper"));
         assert_eq!(start, Start::Run);
         assert!(
             plan.exists(),
@@ -530,7 +572,7 @@ mod tests {
         let locked = unsafe { libc::flock(fd, libc::LOCK_EX) };
         assert_eq!(locked, 0);
         let exe = dir.join("quill");
-        let start = on_start(&exe, &[], |_| Ok(()), |_| panic!("no helper"));
+        let start = on_start(&exe, &[], true, |_| Ok(()), |_| panic!("no helper"));
         assert_eq!(start, Start::Run);
         assert!(
             receipt(&exe).is_none(),

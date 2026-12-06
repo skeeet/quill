@@ -69,6 +69,7 @@ impl ChatWindowView {
                     // mouse-up to another window.
                     let chat_id = this.chat_id;
                     let _ = this.owner.update(cx, |app, cx| {
+                        app.status_toast_window_deactivated(Some(chat_id), cx);
                         app.in_window_scope(Some(chat_id), cx, |app, cx| {
                             app.release_lost_video_drag(cx)
                         })

@@ -9,6 +9,9 @@ pub enum MediaPurpose {
     DownloadFile,
     /// MED3: `cancelDownloadFile`. Response is `Ok`.
     CancelDownloadFile,
+    /// `deleteFile`: remove TDLib's cached copy after saving a document to
+    /// the user's download folder. Response is `Ok`.
+    DeleteCachedFile,
     /// Slice media-downloads-pause: `toggleDownloadIsPaused`. Response is
     /// `Ok`; the pause state itself arrives on `updateFileDownload`.
     ToggleDownloadIsPaused,
@@ -60,6 +63,7 @@ pub enum MediaPurpose {
 flat_purposes!(Media(MediaPurpose) {
     DownloadFile,
     CancelDownloadFile,
+    DeleteCachedFile,
     ToggleDownloadIsPaused,
     SearchDiskPausedDownloads,
     CancelUpload,

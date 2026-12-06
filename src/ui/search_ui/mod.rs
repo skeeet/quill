@@ -187,8 +187,8 @@ fn chat_search_hit_row(
         .cursor_pointer()
         .pressable(cx.theme())
         .when(selected, |this| this.bg(cx.theme().selection))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.jump_chat_search_message(message_id, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.jump_chat_search_message(message_id, window, cx);
         }))
         .child(
             div()
@@ -206,16 +206,17 @@ fn chat_search_hit_row(
                     .text_color(cx.theme().muted_foreground)
                     .child(stamp),
             )
-        });
+        })
+        .test_support();
     // Telegram Desktop's "Go To Message" on a result.
     div().w_full().child(row).context_menu(move |menu, _, _| {
         let owner = owner.clone();
         menu.item(
             gpui_kit::component::menu::PopupMenuItem::new(tr(keys::Q_CHAT_GO_TO_MESSAGE))
                 .icon(gpui_kit::assets::IconName::MessageSquare)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let _ = owner.update(cx, |this, cx| {
-                        this.jump_chat_search_message(message_id, cx);
+                        this.jump_chat_search_message(message_id, window, cx);
                     });
                 }),
         )
@@ -332,74 +333,20 @@ impl QuillApp {
             .is_some_and(|session| session.search.chat_search.is_open())
     }
 
-    /// Open the global search. It lives in the main window's sidebar
-    /// (its field is the main window's own), so asked from a chat window
-    /// (Cmd+K in an empty composer, a hashtag, a search chip) it opens
-    /// there and that window comes forward: opened in place, the hidden
-    /// main window switched to results and the chat window's typing went
-    /// to a field it does not draw.
-    pub(super) fn open_search_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hand_to_main_window(cx, |app, window, cx| app.open_search_ui(window, cx)) {
-            return;
-        }
-        if self.pane_mode() != PaneMode::Ready {
-            return;
-        }
-        // The results take the place of the rows.
-        self.chat_list
-            .show_tab(super::chat_list_state::SidebarTab::Chats);
-        self.chat_list.leave_rows();
-        if let Some(live) = self.live.as_mut() {
-            match live.driver.open_search() {
-                Ok(Some(_)) => self.set_note(StatusNote::silent(tr(keys::Q_CHAT_SEARCHING_2))),
-                Ok(None) => self.set_note(StatusNote::silent(tr(
-                    keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES,
-                ))),
-                Err(_) => self.set_note(StatusNote::error(tr(keys::Q_CHAT_COULD_NOT_SEARCH))),
-            }
-        } else if let Some(session) = self.demo_session.as_mut() {
-            session.open_search();
-            self.set_note(StatusNote::silent(tr(
-                keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES,
-            )));
-        }
-        self.search_ui
-            .input
-            .update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
-    }
-
-    pub(in crate::ui) fn close_search_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(live) = self.live.as_mut() {
-            live.driver.close_search();
-        } else if let Some(session) = self.demo_session.as_mut() {
-            session.close_search();
-        }
-        if let Some(live) = self.live.as_mut() {
-            live.driver.session.clear_story_search();
-        } else if let Some(session) = self.demo_session.as_mut() {
-            session.clear_story_search();
-        }
-        self.search_ui
-            .input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        if self.global_search_fallback_visible() {
-            self.focus_opened_chat(window, cx);
-        } else {
-            window.focus(&self.focus_sidebar, cx);
-        }
-        self.set_note(StatusNote::silent(tr(keys::Q_CHAT_SEARCH_CLOSED)));
-        cx.notify();
-    }
-
-    /// Escape: closes the topmost open layer (see `esc_stack`); with none
-    /// open, steps back in Settings when it is open, else moves between the chat and the chat list
-    /// (`chat_list_keys::escape_to_chat_list`). The lock screen ignores it.
+    /// Escape dismisses the topmost visible layer, then acts on the visible
+    /// Settings or chats surface.
     pub(super) fn cancel_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.account.passcode.is_locked()
+            || (self.settings.open()
+                && (window.has_active_dialog(cx)
+                    || self.preferences.keybinding.waiting().is_some()))
+        {
+            return;
+        }
         if self.dismiss_topmost_layer(window, cx) {
             return;
         }
-        if self.settings.open() && self.preferences.keybinding.waiting().is_none() {
+        if self.settings.open() {
             self.settings_escape(window, cx);
         } else {
             self.escape_to_chat_list(window, cx);
@@ -689,9 +636,14 @@ impl QuillApp {
     pub(super) fn jump_chat_search_message(
         &mut self,
         message_id: MessageId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.fold_list_for_jump();
+        // The activated hit is about to leave the keyboard path.
+        self.search_ui
+            .chat_input
+            .update(cx, |input, cx| input.focus(window, cx));
         if let Some(live) = self.live.as_mut() {
             self.screen.connection.set_note_for(
                 &self.screen.windows,
@@ -877,8 +829,11 @@ impl QuillApp {
             if filters.scope() == SearchScope::Apps {
                 let _ = live.driver.fetch_grossing_web_app_bots();
             }
-        } else if let Some(session) = self.demo_session.as_mut() {
+        } else if let Some(session) = self.demo_session.as_mut()
+            && session.search.search.filters != filters
+        {
             session.search.search.filters = filters;
+            self.chat_list.keys.clear_search_rows();
         }
         cx.notify();
     }

@@ -82,6 +82,8 @@ impl QuillApp {
         // Its width is the shell's (`shell_layout`).
         let mut panel = div()
             .id("shared-media-panel")
+            .role(gpui_kit::Role::Group)
+            .aria_label(title.clone())
             .flex_1()
             .min_w_0()
             .h_full()
@@ -109,24 +111,25 @@ impl QuillApp {
                             cx.theme(),
                         )
                     })
-                    .child(div().font_semibold().child(title))
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_semibold()
+                            .truncate()
+                            .child(title),
+                    )
                     .children(
                         self.shared_media_calendar_button(active_tab, cx)
                             .filter(|_| !searching),
                     )
                     .child(
-                        div()
-                            .id("shared-media-close")
-                            .role(gpui_kit::Role::Button)
-                            .aria_label(tr(keys::Q_OPS_CLOSE_SHARED_MEDIA))
-                            .tab_index(0)
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("✕")
+                        Button::new("shared-media-close")
+                            .track_focus(&self.frame.panel_overlay.media_close)
+                            .accessibility_label(tr(keys::Q_OPS_CLOSE_SHARED_MEDIA))
+                            .icon(IconName::X)
+                            .ghost()
+                            .tooltip(tr(keys::Q_OPS_CLOSE_SHARED_MEDIA))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.close_shared_media_ui(cx);
                             })),

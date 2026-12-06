@@ -268,6 +268,12 @@ fn open_prepared_client(
     // way (seeded from `getAutoDownloadSettingsPresets` on first open
     // when no file exists).
     session.settings.data_storage = load_data_storage_prefs(&prepared.paths);
+    // Persisted saved-document destinations (`remote.unique_id` -> path), so
+    // files deleted from TDLib's cache after saving remain known as local.
+    session
+        .media
+        .folder_saves
+        .set_saved_by_remote(crate::state::load_saved_documents(&prepared.paths.root));
     // `parity:data-proxy-web`: web proxy carriers run in the web view
     // helper next to Quill's executable, with this account's web view
     // files under its own folder.

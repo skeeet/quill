@@ -30,13 +30,14 @@ use super::send_recovery::{BatchHandoff, RetryPhase, SendBatch, SendFailure};
 use super::status_note::StatusNote;
 use super::user_error::user_error;
 use gpui_kit::*;
-use quill::composer::{ComposerSnapshot, PrepareError, PreparedMedia};
+use quill::composer::{
+    AttachmentId, ComposerAttachment, ComposerSnapshot, PrepareError, PreparedMedia,
+};
 use quill::connect::{ConnectSendError, SendPlace};
 use quill::ids::{AccountKey, ChatId, RequestId};
 use quill::lang::{keys, tr, tr_with};
 use quill::text_split::SplitText;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -90,6 +91,33 @@ impl SendPrepState {
         matches!(self.stages.get(slot), Some(SendStage::Preparing(_)))
     }
 
+    /// Preparation and failed media recovery both own a snapshot of the tray.
+    pub(super) fn has_media_batch(&self, slot: &SendSlot) -> bool {
+        match self.stages.get(slot) {
+            Some(SendStage::Preparing(_)) => true,
+            Some(SendStage::Failed(failure)) => failure
+                .batch
+                .remaining
+                .iter()
+                .any(|snapshot| !snapshot.content.attachments().is_empty()),
+            None => false,
+        }
+    }
+
+    /// An edit to the captured batch requires a fresh Send.
+    pub(super) fn invalidate_media_batch(&mut self, slot: &SendSlot) {
+        if self.has_media_batch(slot) {
+            self.stages.remove(slot);
+        }
+    }
+
+    /// Discard this slot's preparation so its worker's late result is ignored.
+    pub(super) fn cancel_preparation(&mut self, slot: &SendSlot) {
+        if self.is_preparing(slot) {
+            self.stages.remove(slot);
+        }
+    }
+
     pub(super) fn failure(&self, slot: &SendSlot) -> Option<&SendFailure> {
         match self.stages.get(slot)? {
             SendStage::Failed(failure) => Some(failure),
@@ -133,8 +161,8 @@ pub(super) struct SendOrigin {
     pub(super) place: SendPlace,
     /// The composer's markup when Send was tapped.
     pub(super) markup: String,
-    /// The files of the snapshots.
-    pub(super) files: Vec<PathBuf>,
+    /// The tray entries represented by the snapshots.
+    attachment_ids: Vec<AttachmentId>,
     /// The cut of a text sent as several messages.
     pub(super) split: Option<Arc<SplitText>>,
 }
@@ -146,17 +174,17 @@ impl SendOrigin {
         markup: String,
         snaps: &[ComposerSnapshot],
     ) -> Self {
-        let files = snaps
+        let attachment_ids = snaps
             .iter()
             .flat_map(|snap| snap.content.attachments())
-            .map(|attachment| attachment.path.clone())
+            .map(|attachment| attachment.id)
             .collect();
         Self {
             slot,
             chat_id,
             place: SendPlace::default(),
             markup,
-            files,
+            attachment_ids,
             split: None,
         }
     }
@@ -194,11 +222,13 @@ impl SentCleanup {
 pub(super) fn plan_cleanup(
     origin: &SendOrigin,
     text_now: Option<&str>,
-    tray_now: &[PathBuf],
+    tray_now: &[ComposerAttachment],
 ) -> SentCleanup {
     SentCleanup {
         clear_text: text_now.is_some_and(|now| now == origin.markup),
-        reset_slot: tray_now.iter().all(|file| origin.files.contains(file)),
+        reset_slot: tray_now
+            .iter()
+            .all(|attachment| origin.attachment_ids.contains(&attachment.id)),
     }
 }
 
@@ -487,14 +517,8 @@ impl QuillApp {
                 .and_then(|live| live.driver.session.draft_for(chat_id, topic))
                 .map(|draft| draft.text().to_string())
         };
-        let tray_now: Vec<PathBuf> = self
-            .composer_sends
-            .get(&origin.slot)
-            .attachments
-            .iter()
-            .map(|attachment| attachment.path.clone())
-            .collect();
-        let plan = plan_cleanup(origin, text_now.as_deref(), &tray_now);
+        let tray_now = &self.composer_sends.get(&origin.slot).attachments;
+        let plan = plan_cleanup(origin, text_now.as_deref(), tray_now);
         if plan.reset_slot {
             if let Some(sent) = self.composer_sends.finish(&origin.slot) {
                 self.forget_tray_checks(&sent.attachments);
@@ -503,7 +527,7 @@ impl QuillApp {
             let dropped = self.composer_sends.update(&origin.slot, |send| {
                 let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut send.attachments)
                     .into_iter()
-                    .partition(|attachment| origin.files.contains(&attachment.path));
+                    .partition(|attachment| origin.attachment_ids.contains(&attachment.id));
                 send.attachments = kept;
                 gone
             });
@@ -593,6 +617,9 @@ impl QuillApp {
         }
     }
 }
+
+#[cfg(all(test, feature = "demo-capture"))]
+mod cleanup_tests;
 
 #[cfg(test)]
 mod tests {
@@ -803,21 +830,23 @@ mod tests {
         assert!(matches!(out, Err(PrepareError::TimedOut)));
     }
 
-    fn origin(files: &[&str]) -> SendOrigin {
-        SendOrigin {
-            slot: slot("a", 11),
-            chat_id: ChatId(11),
-            place: Default::default(),
-            markup: "caption".into(),
-            split: None,
-            files: files.iter().map(PathBuf::from).collect(),
-        }
+    fn origin(snaps: &[ComposerSnapshot]) -> SendOrigin {
+        SendOrigin::new(slot("a", 11), ChatId(11), "caption".into(), snaps)
+    }
+
+    fn snapshot_tray(snaps: &[ComposerSnapshot]) -> Vec<ComposerAttachment> {
+        snaps
+            .iter()
+            .flat_map(|snap| snap.content.attachments())
+            .cloned()
+            .collect()
     }
 
     #[test]
     fn a_sent_slot_starts_over_when_nothing_new_was_added() {
-        let origin = origin(&["/x/a.jpg", "/x/b.jpg"]);
-        let tray = [PathBuf::from("/x/a.jpg"), PathBuf::from("/x/b.jpg")];
+        let snaps = snapshots(&["/x/a.jpg", "/x/b.jpg"]);
+        let origin = origin(&snaps);
+        let tray = snapshot_tray(&snaps);
         assert_eq!(
             plan_cleanup(&origin, Some("caption"), &tray),
             SentCleanup {
@@ -829,8 +858,10 @@ mod tests {
 
     #[test]
     fn text_and_files_added_meanwhile_are_not_wiped() {
-        let origin = origin(&["/x/a.jpg"]);
-        let tray = [PathBuf::from("/x/a.jpg"), PathBuf::from("/x/new.jpg")];
+        let snaps = snapshots(&["/x/a.jpg"]);
+        let origin = origin(&snaps);
+        let mut tray = snapshot_tray(&snaps);
+        tray.push(photo("/x/new.jpg"));
         assert_eq!(
             plan_cleanup(&origin, Some("caption and more"), &tray),
             SentCleanup {
@@ -846,22 +877,17 @@ mod tests {
 
     #[test]
     fn a_partial_send_clears_only_the_sent_files_and_keeps_the_rest() {
-        let snaps = snapshots(&["/x/a.jpg", "/x/b.jpg", "/x/c.jpg"]);
-        let full = origin(&["/x/a.jpg", "/x/b.jpg", "/x/c.jpg"]);
-        // The driver took the first two and refused the third.
+        let snaps = snapshots(&["/x/a.jpg", "/x/b.jpg", "/x/a.jpg"]);
+        // The third entry shares a path with the first, but the driver
+        // refused it, so it does not belong to the successful handoff.
         let sent = snaps.get(..2).unwrap_or_default();
-        let done = SendOrigin::new(full.slot.clone(), full.chat_id, full.markup.clone(), sent);
-        assert_eq!(
-            done.files,
-            [PathBuf::from("/x/a.jpg"), PathBuf::from("/x/b.jpg")]
+        let done = origin(sent);
+        let tray = snapshot_tray(&snaps);
+        assert_eq!(done.attachment_ids.len(), 2);
+        assert!(
+            tray.last()
+                .is_some_and(|file| !done.attachment_ids.contains(&file.id))
         );
-        let tray = [
-            PathBuf::from("/x/a.jpg"),
-            PathBuf::from("/x/b.jpg"),
-            PathBuf::from("/x/c.jpg"),
-        ];
-        // The tray still holds c.jpg, so the slot is not reset: only the
-        // sent files leave it. The caption rode the first message: it goes.
         assert_eq!(
             plan_cleanup(&done, Some("caption"), &tray),
             SentCleanup {

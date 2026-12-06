@@ -497,6 +497,21 @@ impl DownloadIntents {
         })
     }
 
+    /// Like [`Self::recent`], also keeping downloads whose TDLib cache
+    /// copy was released after saving to the download folder (`saves`).
+    pub fn recent_with_saves<'a>(
+        &'a self,
+        files: &'a FileMap,
+        saves: &'a crate::state::FolderSaves,
+    ) -> impl Iterator<Item = i32> + 'a {
+        self.finished.iter().copied().filter(|id| {
+            let file = files.get(id);
+            let remote = file.map(|f| f.remote_unique_id.as_str());
+            saves.copy_for(*id, remote).is_some()
+                || file.is_none_or(|f| f.local.is_downloading_completed())
+        })
+    }
+
     /// The status a row shows. TDLib's file state wins: a finished file is
     /// Done whatever was asked, and a transfer TDLib reports active is
     /// Downloading unless the user cancelled it.

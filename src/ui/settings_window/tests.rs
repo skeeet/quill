@@ -203,6 +203,107 @@ fn query(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) -> String {
     app.read_with(vcx, |app, cx| app.settings.search.query(cx))
 }
 
+fn focus_toast_action(app: &Entity<QuillApp>, vcx: &mut VisualTestContext) {
+    crate::ui::app_render::pin_toasts_for_tests();
+    app.update(vcx, |app, cx| {
+        app.set_note(
+            crate::ui::status_note::StatusNote::info("Saved to Downloads")
+                .with_reveal(std::path::PathBuf::from("clip.mp4")),
+        );
+        cx.notify();
+    });
+    frames(vcx);
+    vcx.update(|window, cx| {
+        for _ in 0..64 {
+            if window.find("status-toast-action").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("status-toast-action").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn settings_search_shortcut_works_from_the_toast_action(cx: &mut TestAppContext) {
+    let shortcuts = if cfg!(target_os = "macos") {
+        ["cmd-k", "cmd-f"]
+    } else {
+        ["ctrl-k", "ctrl-f"]
+    };
+    for shortcut in shortcuts {
+        let (app, _, mut vcx) = new_app(cx, 1100.);
+        app.update(&mut vcx, |app, cx| app.open_settings(Some(Page::Calls), cx));
+        frames(&mut vcx);
+        focus_toast_action(&app, &mut vcx);
+
+        vcx.simulate_keystrokes(shortcut);
+        vcx.simulate_input("proxy");
+        frames(&mut vcx);
+
+        assert_eq!(query(&app, &mut vcx), "proxy", "{shortcut}");
+        assert!(shown(&mut vcx, "settings-search-results"));
+        assert!(!app.read_with(&vcx, |app, _| app.search_is_open()
+            || app.chat_search_is_open()));
+    }
+}
+
+#[gpui_kit::test]
+fn settings_search_escape_clears_the_query_from_the_toast_action(cx: &mut TestAppContext) {
+    let (app, _, mut vcx) = new_app(cx, 1100.);
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.open_settings(Some(Page::Calls), cx);
+        app.focus_settings_search(None, window, cx);
+    });
+    frames(&mut vcx);
+    vcx.simulate_input("proxy");
+    frames(&mut vcx);
+    focus_toast_action(&app, &mut vcx);
+    assert_eq!(query(&app, &mut vcx), "proxy");
+    assert!(shown(&mut vcx, "settings-search-results"));
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    assert_eq!(query(&app, &mut vcx), "");
+    assert!(shown(&mut vcx, "settings-page-calls"));
+    assert!(app.read_with(&vcx, |app, _| app.settings.open()));
+}
+
+#[gpui_kit::test]
+fn settings_search_escape_preserves_the_chat_search_behind_it(cx: &mut TestAppContext) {
+    let (app, _, mut vcx) = new_app(cx, 1100.);
+    app.update_in(&mut vcx, |app, window, cx| app.open_search_ui(window, cx));
+    frames(&mut vcx);
+    vcx.simulate_input("demo");
+    frames(&mut vcx);
+    let chat_query = |app: &QuillApp, _: &gpui_kit::App| {
+        app.session()
+            .filter(|s| s.search.search.is_open())
+            .map(|s| s.search.search.query.clone())
+    };
+    assert_eq!(app.read_with(&vcx, chat_query).as_deref(), Some("demo"));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.open_settings(Some(Page::Calls), cx);
+        app.focus_settings_search(None, window, cx);
+    });
+    frames(&mut vcx);
+    vcx.simulate_input("proxy");
+    frames(&mut vcx);
+    assert_eq!(query(&app, &mut vcx), "proxy");
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    assert_eq!(query(&app, &mut vcx), "");
+    assert!(shown(&mut vcx, "settings-page-calls"));
+    assert_eq!(app.read_with(&vcx, chat_query).as_deref(), Some("demo"));
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    assert!(!app.read_with(&vcx, |app, _| app.settings.open()));
+    assert_eq!(app.read_with(&vcx, chat_query).as_deref(), Some("demo"));
+}
+
 #[gpui_kit::test]
 fn typing_searches_and_enter_opens_the_best_match(cx: &mut TestAppContext) {
     let (app, _, mut vcx) = new_app(cx, 1100.);
@@ -235,6 +336,184 @@ fn typing_searches_and_enter_opens_the_best_match(cx: &mut TestAppContext) {
             "{recent:?}"
         );
     });
+}
+
+#[gpui_kit::test]
+fn explicit_sidebar_navigation_exits_settings_search(cx: &mut TestAppContext) {
+    let (app, _, mut vcx) = new_app(cx, 1100.);
+    app.update(&mut vcx, |app, cx| app.open_settings(None, cx));
+    vcx.update(|window, _| window.set_a11y_forced(true));
+    frames(&mut vcx);
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    });
+    vcx.simulate_input("proxy");
+    frames(&mut vcx);
+    assert!(shown(&mut vcx, "settings-search-results"));
+
+    let appearance = vcx.update(|window, _| {
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible()
+                    && item.role() == Some(gpui_kit::Role::TreeItem)
+                    && item.label() == Some(quill::lang::tr(Page::Appearance.title()))
+            })
+            .map(|item| item.bounds().center())
+    });
+    vcx.simulate_click(
+        appearance.expect("visible Appearance destination"),
+        gpui_kit::Modifiers::default(),
+    );
+    frames(&mut vcx);
+    assert_eq!(query(&app, &mut vcx), "");
+    assert!(shown(&mut vcx, "settings-page-appearance"));
+    assert!(!shown(&mut vcx, "settings-search-results"));
+}
+
+#[gpui_kit::test]
+fn automatic_updates_are_off_until_enabled_in_system_settings(cx: &mut TestAppContext) {
+    let _forced = quill::update_install::force_answers();
+    quill::updater::force_check_failure(Some("automatic check fixture"));
+    let (app, _, mut vcx) = new_app_sized(cx, 1100., 1050.);
+    app.update(&mut vcx, |app, cx| {
+        app.start_update_checks(cx);
+        assert!(!app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_none());
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Idle
+        );
+        app.open_settings(Some(Page::System), cx);
+    });
+    frames(&mut vcx);
+    vcx.update(|window, cx| {
+        window.click("quill-automatic-updates", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert!(app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_some());
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Failed("automatic check fixture")
+        );
+    });
+    vcx.update(|window, cx| {
+        window.click("quill-automatic-updates", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert!(!app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_none());
+    });
+    quill::updater::force_check_failure(Some("offline fixture"));
+    vcx.update(|window, cx| {
+        window.click("quill-update-button", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Failed("offline fixture")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn narrow_settings_search_has_a_visible_cancel(cx: &mut TestAppContext) {
+    let (app, _, mut vcx) = new_app_sized(cx, 600., 480.);
+    app.update(&mut vcx, |app, cx| app.open_settings(Some(Page::Calls), cx));
+    frames(&mut vcx);
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    });
+    vcx.simulate_input("proxy");
+    frames(&mut vcx);
+    assert!(shown(&mut vcx, "settings-search-results"));
+
+    vcx.update(|window, cx| {
+        assert!(window.try_find("search").is_none());
+        window.click("settings-search-cancel", cx);
+    });
+    frames(&mut vcx);
+    assert_eq!(query(&app, &mut vcx), "");
+    assert!(shown(&mut vcx, "settings-page-calls"));
+    assert!(!shown(&mut vcx, "settings-search-results"));
+}
+
+#[gpui_kit::test]
+fn settings_search_reveals_keyboard_selection_at_both_scales(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-settings-search-scroll");
+    let _access = quill::locks::lock_or_recover(&crate::ui::agent_state::TEST_LOCK);
+    for scale in [100, 200] {
+        let (app, _, mut vcx) = new_app_sized(cx, 600., 480.);
+        app.update(&mut vcx, |app, cx| {
+            app.set_appearance(cx, |appearance| appearance.interface_scale_pct = scale);
+            app.open_settings(Some(Page::Calls), cx);
+        });
+        frames(&mut vcx);
+        vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-f"
+        } else {
+            "ctrl-f"
+        });
+        vcx.simulate_input("a");
+        frames(&mut vcx);
+        let hits = app.update(&mut vcx, |app, cx| app.settings_search_ids(cx));
+        let last = hits.len().checked_sub(1).expect("search hits");
+        let bounds = |vcx: &mut VisualTestContext, index| {
+            vcx.update(|window, _| window.find(("settings-search-hit", index)).bounds())
+        };
+        let viewport = vcx
+            .debug_bounds("settings-search-results")
+            .expect("results viewport");
+        assert!(bounds(&mut vcx, last).bottom() > viewport.bottom());
+
+        let assert_revealed = |vcx: &mut VisualTestContext, index| {
+            frames(vcx);
+            vcx.update(|window, cx| window.simulate_next_frame(cx));
+            frames(vcx);
+            app.read_with(vcx, |app, _| {
+                assert_eq!(app.settings.search.selected(), index)
+            });
+            let row = bounds(vcx, index);
+            assert!(
+                row.top() >= viewport.top() && row.bottom() <= viewport.bottom(),
+                "row {index} at {scale}%: {row:?} outside {viewport:?}"
+            );
+        };
+
+        let below_fold = (1..=last)
+            .find(|&index| bounds(&mut vcx, index).bottom() > viewport.bottom())
+            .expect("a result below the fold");
+        for index in 1..=below_fold {
+            vcx.simulate_keystrokes("down");
+            assert_revealed(&mut vcx, index);
+        }
+        for index in (0..below_fold).rev() {
+            vcx.simulate_keystrokes("up");
+            assert_revealed(&mut vcx, index);
+        }
+        vcx.simulate_keystrokes("up");
+        assert_revealed(&mut vcx, last);
+        let picked = app.update(&mut vcx, |app, cx| {
+            app.settings_search_ids(cx).get(last).copied()
+        });
+        vcx.simulate_keystrokes("enter");
+        frames(&mut vcx);
+        assert!(!shown(&mut vcx, "settings-search-results"));
+        app.read_with(&vcx, |app, _| {
+            assert_eq!(
+                app.settings.search.recent_ids().first().map(String::as_str),
+                picked
+            );
+        });
+    }
 }
 
 #[gpui_kit::test]
@@ -377,6 +656,17 @@ fn privacy_rules_open_over_the_page_and_esc_closes_them_first(cx: &mut TestAppCo
     vcx.update(|window, cx| window.click("privacy-rule-userPrivacySettingShowStatus", cx));
     frames(vcx);
     assert!(app.read_with(vcx, |app, _| app.privacy.layer.editor().is_some()));
+
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-k cmd-f"
+    } else {
+        "ctrl-k ctrl-f"
+    });
+    frames(vcx);
+    assert!(app.read_with(vcx, |app, _| app.privacy.layer.editor().is_some()));
+    assert!(!shown(vcx, "settings-search-results"));
+    assert!(!app.read_with(vcx, |app, _| app.search_is_open()
+        || app.chat_search_is_open()));
 
     vcx.simulate_keystrokes("escape");
     frames(vcx);

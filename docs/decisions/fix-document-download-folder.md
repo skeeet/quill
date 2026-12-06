@@ -64,18 +64,23 @@ is on, it opens a save dialog instead. Quill now does the same.
   downloads to the cache only.
 - **No save dialog** (a Linux desktop without a file chooser portal): the
   click downloads to the cache, so it is not lost.
-- **TDLib's cache copy stays.** An earlier version of this branch deleted
-  it, but every surface that reads the file map (the message menu, the
-  viewer, shared media, the Downloads panel) then treated the document as
-  never downloaded. Open and Show in folder use the saved copy while it is
-  on disk, and the cache file otherwise.
+- **TDLib's cache copy is released once saved (fixes #1542, #1543).**
+  Originally an earlier version kept TDLib's cache copy on disk, which left
+  two copies of every downloaded document (`<data>\...\files\documents` plus
+  the user's download folder), while clicking Download with default settings
+  left the file only in TDLib's cache instead of `os_downloads_dir()` shown
+  in Settings (`Default (<Downloads>)`). Now `request_document_download`
+  resolves `quill::media_viewer::downloads_dir()` (configured folder or OS
+  downloads folder), records saved destinations by both session `file_id`
+  and `remote.unique_id` (persisted per account in `saved_documents.json`),
+  updates document UI surfaces to check `Session::local_file_path` /
+  `FolderSaves`, and sends `deleteFile` to release TDLib's duplicate cache
+  copy after the saved copy lands safely.
 
 ## Left out
 
-- Where a copy went, and where a running download should go, is kept
-  only in memory. After a restart Open and Show in folder use the cache
-  file, and a download TDLib resumes from its list finishes without a
-  copy.
+- A download TDLib resumes from its persistent list after a restart still
+  finishes in TDLib's cache unless started again from a chat row.
 - Downloads started by auto-download, voice notes, videos and photos are
   not copied. Only a document the user clicked is, which is the case
   `DocumentSaveClickHandler` covers.

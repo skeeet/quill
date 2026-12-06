@@ -165,6 +165,11 @@ impl FromPicker {
         self.members.data().map_or(&[], Vec::as_slice)
     }
 
+    /// The current member query failed. Cached members may be for an older query.
+    pub fn failed(&self) -> bool {
+        matches!(self.members, crate::state::fetch::Fetch::Failed { .. })
+    }
+
     /// A member search is out.
     pub fn loading(&self) -> bool {
         self.members.is_loading()

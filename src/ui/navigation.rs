@@ -296,6 +296,24 @@ impl QuillApp {
 #[derive(Clone, Copy)]
 pub(super) struct SidebarResize;
 
+/// The width and pointer from the same docked divider at mouse-down.
+#[derive(Clone, Copy)]
+pub(super) struct SidebarResizeOrigin {
+    pointer: Pixels,
+    width: Pixels,
+    gutter: f32,
+    rail: f32,
+}
+
+impl SidebarResizeOrigin {
+    pub(super) fn matches(self, layout: &super::shell_layout::ShellLayout, rail: f32) -> bool {
+        layout.resize_handle()
+            && layout.docked == 1.
+            && layout.gutter() == self.gutter
+            && rail == self.rail
+    }
+}
+
 impl Render for SidebarResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // The drag has no preview; the column itself follows the pointer.
@@ -325,6 +343,21 @@ impl QuillApp {
                     .map(|this| {
                         crate::ui::chrome::frames::resize_handle(this, &self.chrome(), cx.theme())
                     })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            let layout = this.shell_layout();
+                            this.frame.sidebar_resize = layout
+                                .list
+                                .filter(|_| layout.resize_handle() && layout.docked == 1.)
+                                .map(|width| SidebarResizeOrigin {
+                                    pointer: event.position.x,
+                                    width: px(width),
+                                    gutter: layout.gutter(),
+                                    rail: this.folder_rail_width(),
+                                });
+                        }),
+                    )
                     .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize))
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         if event.click_count() == 2 {
@@ -336,6 +369,21 @@ impl QuillApp {
                         }
                     })),
             )
+    }
+
+    pub(super) fn drag_sidebar_resize(
+        &mut self,
+        event: &DragMoveEvent<SidebarResize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(origin) = self.frame.sidebar_resize {
+            self.set_sidebar_width(
+                origin.width + (event.event.position.x - origin.pointer),
+                window,
+                cx,
+            );
+        }
     }
 
     pub(super) fn set_sidebar_width(

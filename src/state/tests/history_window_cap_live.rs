@@ -13,6 +13,7 @@ fn file(id: i32) -> ParsedFile {
         id: FileId(id),
         size: 10,
         expected_size: 10,
+        remote_unique_id: String::new(),
         local: LocalFileState::from_parts(String::new(), true, false, false, 0),
     }
 }

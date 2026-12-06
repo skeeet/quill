@@ -156,6 +156,25 @@ impl Session {
         self.media.files.get(&id.0)
     }
 
+    /// Local path for `file_id` from in-memory session state only: prefers a
+    /// saved copy tracked in `media.folder_saves` (by session `file_id` or
+    /// `remote.unique_id`), falling back to TDLib's `usable_path()`. Does no
+    /// filesystem `stat()` during UI render.
+    pub fn local_file_path(&self, file_id: FileId) -> Option<&std::path::Path> {
+        let file = self.media.files.get(&file_id.0);
+        let remote = file.map(|f| f.remote_unique_id.as_str());
+        if let Some(copy) = self.media.folder_saves.copy_for(file_id.0, remote) {
+            return Some(copy);
+        }
+        file.and_then(|f| f.usable_path()).map(std::path::Path::new)
+    }
+
+    /// Whether `file_id` is available locally either in TDLib's cache or as
+    /// a saved copy in `media.folder_saves`.
+    pub fn has_local_file(&self, file_id: FileId) -> bool {
+        self.local_file_path(file_id).is_some()
+    }
+
     /// The display files of the custom emoji in `entities` that are known
     /// but not downloaded yet.
     fn custom_emoji_files_to_download(&self, entities: &[crate::text::TextEntity]) -> Vec<FileId> {

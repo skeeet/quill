@@ -105,7 +105,6 @@ impl QuillApp {
         let video_controls: Option<AnyElement> = is_video
             .then(|| self.viewer_video_controls(item, row_id, geometry.controller, docked, cx))
             .flatten();
-        let key_focus = self.viewer_key_focus_probe(cx);
         // Videos get the player panel; zoom controls are for photos.
         let transport: Option<AnyElement> = if is_video {
             video_controls
@@ -148,7 +147,7 @@ impl QuillApp {
             self.viewer_caption_plate(item, caption, layout, viewport_h, docked, cx)
         });
         let sender_profile = self.viewer_sender_profile(item);
-        let saved_toast: Option<AnyElement> = self.viewer_saved_toast(cx);
+        let saved_toast: Option<AnyElement> = self.viewer_saved_toast(window, cx);
         let icon_action =
             |id: (&'static str, u64), icon: gpui_kit::assets::IconName, label: &'static str| {
                 Button::new(id)
@@ -415,7 +414,6 @@ impl QuillApp {
         if self.viewer_controls_gone() {
             parts.extend(ttl_badge);
             parts.extend(saved_toast);
-            parts.push(key_focus);
             return parts;
         }
         if !fullscreen {
@@ -594,7 +592,6 @@ impl QuillApp {
         parts.extend(drag_layer);
         parts.extend(ttl_badge);
         parts.extend(saved_toast);
-        parts.push(key_focus);
         parts
     }
 }

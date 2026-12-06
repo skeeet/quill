@@ -321,7 +321,10 @@ impl QuillApp {
         self.close_story_viewer(cx);
         // A chat in a window of its own shows the message there.
         let open = super::chat_window::ChatOpen::new(chat_id).at(message_id);
-        if self.route_chat_open(open, cx).is_none() {
+        if !matches!(
+            self.route_chat_open(open, cx),
+            super::chat_window::ChatOpenRoute::InPlace(_)
+        ) {
             cx.notify();
             return;
         }

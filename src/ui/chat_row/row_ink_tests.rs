@@ -67,7 +67,7 @@ fn the_tint_is_the_colours_rows_drew_before() {
     assert_eq!(open.activity, colors.primary);
     assert_eq!(open.ring, colors.sidebar);
     assert_eq!(open.badges, BadgeInk::Own);
-    for style in [SelectedRow::Tint, SelectedRow::Solid] {
+    for style in [SelectedRow::Tint, SelectedRow::Card] {
         let other = RowInk::of(false, style, rest, muted, &colors);
         assert_eq!(other.fill, rest);
         assert_eq!(other.open_hover, None);
@@ -85,46 +85,30 @@ fn the_tint_is_the_colours_rows_drew_before() {
 }
 
 #[test]
-fn the_solid_row_is_readable_in_every_theme_and_accent() {
+fn floating_selection_is_quiet_and_readable_in_every_theme_and_accent() {
     for (name, colors) in themes() {
         let ink = RowInk::of(
             true,
-            SelectedRow::Solid,
+            SelectedRow::Card,
             colors.sidebar,
             colors.muted_foreground,
             &colors,
         );
-        let fill = ink.fill;
-        let Some(title) = ink.title else {
-            panic!("{name}: the solid row sets its title colour");
-        };
-        assert!(
-            ratio(title, fill) >= 4.5,
-            "{name}: title {}",
-            ratio(title, fill)
+        assert_ne!(
+            ink.fill, colors.primary,
+            "{name}: keep the main accent for content"
         );
         assert!(
-            ratio(ink.secondary, fill) >= 4.5,
-            "{name}: secondary {}",
-            ratio(ink.secondary, fill)
+            ink.title.is_some_and(|title| ratio(title, ink.fill) >= 4.5),
+            "{name}: title"
         );
-        let BadgeInk::OnFill {
-            fill: pill_text,
-            text: pill,
-        } = ink.badges
-        else {
-            panic!("{name}: the badges invert on the solid row");
-        };
+        assert!(ratio(ink.secondary, ink.fill) >= 4.5, "{name}: secondary");
         assert!(
-            ratio(pill_text, pill) >= 4.5,
-            "{name}: badge {}",
-            ratio(pill_text, pill)
+            ink.selection_mark
+                .is_some_and(|mark| ratio(mark, ink.fill) >= 3.),
+            "{name}: selection mark"
         );
-        assert!(
-            ratio(pill, fill) >= 3.,
-            "{name}: badge on row {}",
-            ratio(pill, fill)
-        );
+        assert_eq!(ink.badges, BadgeInk::Own);
     }
 }
 
@@ -152,7 +136,7 @@ fn muted_unread_count_meets_text_contrast_on_list_surfaces() {
         let muted = theme.muted_foreground;
         let active = theme.primary;
         let on_active = theme.primary_foreground;
-        let selected = RowInk::of(true, SelectedRow::Solid, theme.sidebar, muted, &theme);
+        let selected = RowInk::of(true, SelectedRow::Card, theme.sidebar, muted, &theme);
         let tinted = over(theme.primary.opacity(0.25), theme.sidebar);
         let colors =
             |ink, surface| unread_badge_colors(ink, true, muted, active, on_active, surface);

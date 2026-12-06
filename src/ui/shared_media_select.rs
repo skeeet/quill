@@ -200,11 +200,7 @@ impl QuillApp {
                 .downloads
                 .is_downloading(item.file.0, &session.media.files)
                 || session.requests.has_download(item.file));
-        let on_disk = session
-            .media
-            .files
-            .get(&item.file.0)
-            .is_some_and(|file| file.usable_path().is_some());
+        let on_disk = session.has_local_file(item.file);
         let protected = chat.is_some_and(|chat| session.chat_has_protected_content(chat));
         let gallery = &session.media.shared_media;
         let can_forward = actions.is_some_and(|a| a.can_be_forwarded);

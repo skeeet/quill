@@ -6,7 +6,7 @@ use crate::diagnostics::{DiagnosticSink, MemorySink};
 use crate::ids::{AccountKey, ChatId, MessageId};
 use crate::platform::MemorySecretStore;
 use crate::search_filters::{SearchMediaKind, day_number};
-use crate::state::{ChatSearchJump, Session};
+use crate::state::{ChatSearchJump, SearchStateView, Session};
 use crate::telegram::client::copy_and_parse;
 use crate::telegram::envelope::MessageSender;
 use serde_json::Value;
@@ -486,4 +486,97 @@ fn a_failed_older_page_waits_for_a_retry_and_keeps_the_results() {
     let state = &fx.driver.session.search.chat_search;
     assert_eq!(state.hits().len(), 3);
     assert!(!state.more_failed() && !state.loading_more());
+}
+
+#[test]
+fn first_find_retry_preserves_criteria_after_send_and_reply_failures() {
+    let mut fx = Fixture::new();
+    fx.driver.open_chat_search().unwrap();
+    fx.driver
+        .set_chat_search_sender(Some(MessageSender::User { user_id: 5 }))
+        .unwrap();
+    fx.driver
+        .set_chat_search_media(SearchMediaKind::Photos)
+        .unwrap();
+    let ChatSearchQueryOutcome::Debounced { token } =
+        fx.driver.set_chat_search_query("workshop").unwrap()
+    else {
+        panic!("a typed Find query waits for the debounce");
+    };
+    fx.recorder.refuse(Some("searchChatMessages"));
+    assert!(fx.driver.commit_debounced_chat_search(token).is_err());
+    assert_eq!(
+        fx.driver.session.search.chat_search.status(),
+        SearchStateView::Failed
+    );
+
+    fx.recorder.refuse(None);
+    fx.driver.retry_chat_search().unwrap();
+    let failed = extra_of(&fx.last_request("searchChatMessages"));
+    fx.feed(&format!(
+        r#"{{"@type":"error","@extra":"{failed}","code":500,"message":"retry"}}"#
+    ));
+    assert_eq!(
+        fx.driver.session.search.chat_search.status(),
+        SearchStateView::Failed
+    );
+    fx.driver.retry_chat_search().unwrap();
+    let retry = fx.last_request("searchChatMessages");
+    let fresh = extra_of(&retry);
+    assert_ne!(fresh, failed);
+    assert_eq!(retry["chat_id"], GROUP);
+    assert_eq!(retry["query"], "workshop");
+    assert_eq!(retry["sender_id"]["user_id"], 5);
+    assert_eq!(retry["filter"]["@type"], "searchMessagesFilterPhoto");
+    fx.feed(&format!(r#"{{"@type":"foundChatMessages","@extra":"{failed}","total_count":0,"next_from_message_id":0,"messages":[]}}"#));
+    assert_eq!(
+        fx.driver.session.search.chat_search.status(),
+        SearchStateView::Searching
+    );
+    fx.feed(&format!(
+        r#"{{"@type":"foundChatMessages","@extra":"{fresh}","total_count":1,"next_from_message_id":0,"messages":[{}]}}"#,
+        text_message(857 << 20, 5, "Workshop photo")
+    ));
+    let search = &fx.driver.session.search.chat_search;
+    assert_eq!(search.status(), SearchStateView::Ready);
+    assert_eq!(search.hits().len(), 1);
+}
+
+#[test]
+fn member_retry_matches_the_failed_query_and_ignores_older_answers() {
+    let mut fx = Fixture::new();
+    fx.driver.open_chat_search().unwrap();
+    fx.driver.open_chat_search_from_picker().unwrap();
+    let first = extra_of(&fx.last_request("searchChatMembers"));
+    fx.feed(&format!(r#"{{"@type":"chatMembers","@extra":"{first}","total_count":1,"members":[{{"@type":"chatMember","member_id":{{"@type":"messageSenderUser","user_id":5}},"status":{{"@type":"chatMemberStatusMember"}}}}]}}"#));
+
+    fx.driver.search_from_members("ada").unwrap();
+    let failed = extra_of(&fx.last_request("searchChatMembers"));
+    fx.feed(&format!(
+        r#"{{"@type":"error","@extra":"{failed}","code":500,"message":"retry"}}"#
+    ));
+    let picker = fx.driver.session.search.chat_search.from_picker().unwrap();
+    assert!(picker.failed());
+    assert_eq!(picker.members(), &[MessageSender::User { user_id: 5 }]);
+    fx.driver.retry_search_from_members().unwrap();
+    let retry = fx.last_request("searchChatMembers");
+    let fresh = extra_of(&retry);
+    assert_ne!(fresh, failed);
+    assert_eq!(retry["query"], "ada");
+    fx.feed(&format!(
+        r#"{{"@type":"chatMembers","@extra":"{failed}","total_count":0,"members":[]}}"#
+    ));
+    assert!(
+        fx.driver
+            .session
+            .search
+            .chat_search
+            .from_picker()
+            .unwrap()
+            .loading()
+    );
+    fx.feed(&format!(r#"{{"@type":"chatMembers","@extra":"{fresh}","total_count":1,"members":[{{"@type":"chatMember","member_id":{{"@type":"messageSenderUser","user_id":9}},"status":{{"@type":"chatMemberStatusMember"}}}}]}}"#));
+    let picker = fx.driver.session.search.chat_search.from_picker().unwrap();
+    assert!(!picker.failed());
+    assert_eq!(picker.members(), &[MessageSender::User { user_id: 9 }]);
 }

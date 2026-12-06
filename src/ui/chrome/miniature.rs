@@ -41,10 +41,10 @@ pub(in crate::ui) fn miniature(
         let fill = match (selected, metrics.look.selected_row()) {
             (false, _) => None,
             (true, SelectedRow::Tint) => Some(theme.primary.opacity(0.16)),
-            (true, SelectedRow::Solid) => Some(theme.primary),
+            (true, SelectedRow::Card) => Some(crate::ui::chat_row::floating_selection_fill(theme)),
         };
         let ink = match (selected, metrics.look.selected_row()) {
-            (true, SelectedRow::Solid) => theme.primary_foreground,
+            (true, SelectedRow::Card) => theme.sidebar_foreground,
             _ => theme.muted_foreground,
         };
         div()

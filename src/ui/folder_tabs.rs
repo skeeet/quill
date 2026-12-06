@@ -185,7 +185,7 @@ fn folder_badge_pill(badge: FolderBadge, on_accent: bool, cx: &App) -> AnyElemen
 
 /// TDLib's total includes archived chats beyond the loaded page. If it has
 /// not arrived, count the loaded archive without building its preview.
-fn archive_rail_badge(session: &Session) -> Option<FolderBadge> {
+pub(super) fn archive_folder_badge(session: &Session) -> Option<FolderBadge> {
     let count = session.chat_list.unread_totals.archive.chats.map_or_else(
         || {
             let count = session
@@ -293,10 +293,11 @@ fn folder_tabs_more(
                 menu = menu.item(
                     PopupMenuItem::new(label.clone())
                         .checked(ix == selected)
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             if let Some(kind) = kind {
-                                let _ =
-                                    weak.update(cx, |this, cx| this.select_folder_slot(kind, cx));
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.select_folder_slot(kind, window, cx)
+                                });
                             }
                         }),
                 );
@@ -381,11 +382,22 @@ impl QuillApp {
         }
     }
 
-    fn select_folder_slot(&mut self, kind: FolderSlotKind, cx: &mut Context<Self>) {
+    fn select_folder_slot(
+        &mut self,
+        kind: FolderSlotKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_is_open() {
+            self.close_search_ui(window, cx);
+            self.chat_list
+                .show_tab(super::chat_list_state::SidebarTab::Chats);
+            window.focus(&self.focus_sidebar, cx);
+        }
         match kind {
             FolderSlotKind::Unread => {
                 self.set_chat_list_view(ChatListFilter::Unread, self.chat_list.view.folder());
-                cx.notify();
+                self.notify_chat_list(cx);
             }
             FolderSlotKind::Archived => self.open_archive_folder(cx),
             FolderSlotKind::All => self.open_folder_tab(None, cx),
@@ -438,6 +450,12 @@ impl QuillApp {
             false => fades,
         };
         let weak = cx.weak_entity();
+        let use_layered_underline =
+            !super::chrome::list_parts::folder_tabs_pill(self.chrome_metrics())
+                && super::anim_layer::current().is_some();
+        if !use_layered_underline {
+            self.folders.tabs_underline.reset();
+        }
         // The strip clips at its own edge, so the chevron and the gear sit
         // beside it as flex_none siblings and can never overlap a tab. A
         // fade marks an edge that hides tabs; wheel and trackpad scroll it.
@@ -457,8 +475,21 @@ impl QuillApp {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                    .child(self.folder_tab_bar(&slots, selected, &scroll, cx))
+                    .on_scroll(cx.listener(|this, _, _, cx| this.notify_sidebar(cx)))
+                    .child(self.folder_tab_bar(
+                        &slots,
+                        selected,
+                        &scroll,
+                        use_layered_underline,
+                        cx,
+                    ))
+                    .when(use_layered_underline, |this| {
+                        this.child(
+                            self.folders
+                                .tabs_underline
+                                .painter(*cx.theme().tokens.primary),
+                        )
+                    })
                     .when(fades.start, |this| {
                         this.child(folder_tabs_fade(true, fade_color))
                     })
@@ -482,6 +513,7 @@ impl QuillApp {
         slots: &[FolderSlot],
         selected: usize,
         scroll: &ScrollHandle,
+        use_layered_underline: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (show_icon, show_text) = self
@@ -511,17 +543,40 @@ impl QuillApp {
             })
             .collect();
         let kinds: Vec<FolderSlotKind> = slots.iter().map(|s| s.kind).collect();
+        let tab_count = kinds.len();
         let bar = TabBar::new("folder-tabs")
             .children(tabs)
             .selected_index(selected);
+        let underline = self.folders.tabs_underline.clone();
         super::chrome::list_parts::folder_tabs(bar, self.chrome_metrics())
             .with_size(self.control_size())
             .max_width(px(140.))
             .track_scroll(scroll)
             .w_full()
-            .on_click(move |ix, _window, cx| {
+            .when(use_layered_underline, |bar| {
+                bar.external_indicator(true)
+                    .on_selected_bounds(move |ix, bounds, _window, cx| {
+                        let animate =
+                            !super::motion::interface_animations_off() && !cx.reduce_motion();
+                        underline.record_selected(
+                            ix,
+                            bounds,
+                            animate,
+                            cx.background_executor().now(),
+                        );
+                    })
+            })
+            .on_click(move |ix, window, cx| {
                 if let Some(kind) = kinds.get(*ix).copied() {
-                    let _ = weak.update(cx, |this, cx| this.select_folder_slot(kind, cx));
+                    let clicked = *ix;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.folders.tabs_revealed.set(Some(RevealKey {
+                            selected: clicked,
+                            tab_count,
+                            strip_width: f32::from(this.list_width()) as i32,
+                        }));
+                        this.select_folder_slot(kind, window, cx);
+                    });
                 }
             })
             .into_any_element()
@@ -549,7 +604,7 @@ impl QuillApp {
         let selected_fill = theme.primary.opacity(0.17);
         let selected_hover = theme.primary.opacity(0.23);
         let selected_press = theme.primary.opacity(0.3);
-        let archive_badge = self.session().and_then(archive_rail_badge);
+        let archive_badge = self.session().and_then(archive_folder_badge);
         let mut list = div()
             .id("folder-rail-scroll")
             .flex()
@@ -577,6 +632,9 @@ impl QuillApp {
                 FolderSlotKind::Folder(id) => Some(Some(id)),
                 FolderSlotKind::Unread | FolderSlotKind::Archived => None,
             };
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select_folder_slot(kind, window, cx)
+            });
             let item = div()
                 .id(("folder-rail-item", ix))
                 .relative()
@@ -608,7 +666,7 @@ impl QuillApp {
                 })
                 .when(kind == FolderSlotKind::Unread, |item| item.mt_1())
                 .tab_index(0)
-                .on_click(cx.listener(move |this, _, _, cx| this.select_folder_slot(kind, cx)))
+                .on_click(choose)
                 .when_some(menu_folder, |this, folder| {
                     this.on_mouse_down(
                         MouseButton::Right,

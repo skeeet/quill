@@ -95,6 +95,11 @@ fn fill(root: &Path, key: &AccountKey) {
             user_ids: vec![5],
         },
     );
+    std::fs::write(
+        paths.root.join("saved_documents.json"),
+        b"{\"rem-1\":\"/dl/file.pdf\"}",
+    )
+    .unwrap();
     std::fs::create_dir_all(webview_dir(root, account).join("bot-77")).unwrap();
     std::fs::create_dir_all(widget_dir(root, account)).unwrap();
 }
@@ -139,6 +144,9 @@ fn left_behind(root: &Path, key: &AccountKey) -> Vec<&'static str> {
     if crate::story_privacy::saved(&paths.root) {
         left.push("story privacy");
     }
+    if crate::state::has_saved_documents(&paths.root) {
+        left.push("saved documents");
+    }
     if webview_dir(root, account).exists() {
         left.push("mini app storage");
     }
@@ -158,13 +166,13 @@ fn forgetting_an_account_drops_all_it_left_and_nothing_else() {
     let kept = AccountKey::new("account-932").unwrap();
     fill(&root, &gone);
     fill(&root, &kept);
-    assert_eq!(left_behind(&root, &gone).len(), 12, "the test filled all");
+    assert_eq!(left_behind(&root, &gone).len(), 13, "the test filled all");
     forget(&root, &gone);
     crate::settings::flush_deferred_writes();
     assert_eq!(left_behind(&root, &gone), Vec::<&str>::new());
     assert_eq!(
         left_behind(&root, &kept).len(),
-        12,
+        13,
         "another account's stay"
     );
     forget(&root, &kept);
@@ -227,7 +235,7 @@ fn a_new_user_in_a_reused_slot_inherits_nothing() {
         !claim_as(&root, &key, 100).dropped,
         "the same user again keeps it"
     );
-    assert_eq!(left_behind(&root, &key).len(), 12);
+    assert_eq!(left_behind(&root, &key).len(), 13);
     assert!(claim_as(&root, &key, 200).dropped, "another user");
     crate::settings::flush_deferred_writes();
     assert_eq!(left_behind(&root, &key), Vec::<&str>::new());
@@ -332,6 +340,7 @@ const DROPPED: &[&str] = &[
     "store-salt.key",
     "story_drafts.json",
     "story_privacy.json",
+    "saved_documents.json",
 ];
 
 /// Every other file name production code reads or writes, and why a
@@ -380,6 +389,7 @@ const KEPT: &[(&str, &str)] = &[
     ("proxy_prefs.json", "app-wide proxy settings"),
     ("ton_wallet_prefs.json", "display currency only"),
     ("appearance_prefs.json", "app-wide"),
+    ("automatic_updates.json", "app-wide updater opt-in"),
     ("chat_prefs.json", "app-wide"),
     ("spellcheck_languages.json", "app-wide"),
     ("spellcheck_words.json", "app-wide dictionary"),
@@ -520,7 +530,7 @@ fn a_resumed_session_without_an_owner_file_keeps_its_data() {
     let claimed = claim(&root, &key, 100, SignInOrigin::Resumed);
     assert!(!claimed.dropped);
     assert!(claimed.owner_error.is_none());
-    assert_eq!(left_behind(&root, &key).len(), 12, "nothing was dropped");
+    assert_eq!(left_behind(&root, &key).len(), 13, "nothing was dropped");
     assert!(owner.exists(), "the owner is written");
     assert!(!claim_as(&root, &key, 100).dropped, "now known");
     forget(&root, &key);

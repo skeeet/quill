@@ -47,6 +47,9 @@ pub(in crate::ui) struct WindowSlices {
     /// The header slice's height as laid out last time, as
     /// `composer_height` is the composer's.
     pub(super) top_height: Rc<Cell<Pixels>>,
+    /// The bounds shared by history and its chrome, before any Find hits
+    /// take room. Each window measures its own conversation column.
+    pub(in crate::ui) conversation_height: Rc<Cell<Pixels>>,
     /// The window's content width as its last render measured it: what
     /// `QuillApp::chrome` reads for this window (a measurement cache, as
     /// `composer_height` is).

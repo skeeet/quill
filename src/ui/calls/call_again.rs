@@ -4,7 +4,6 @@ use super::dial::SummaryAfterDial;
 use super::*;
 use crate::ui::bidi_line::name_line;
 use crate::ui::chat_row::chat_avatar;
-use crate::ui::pressable::PressableDiv;
 use crate::ui::scroll_load::{load_due, loading_row, scrolled_near_end};
 use crate::ui::status_note::StatusNote;
 use crate::ui::user_error::user_error_for;
@@ -83,7 +82,7 @@ impl QuillApp {
             scrolled_near_end(&self.call_boxes.history_scroll),
             !calls.recent_calls.next_offset().is_empty(),
             calls.recent_calls_loading(),
-        ) || calls.recent_calls_error() && !scrolled
+        ) || calls.recent_calls_error()
             || !self.call_boxes.history_asked.allow(loaded, scrolled)
         {
             return;
@@ -109,14 +108,13 @@ impl QuillApp {
         if !live.is_empty() {
             list = list.child(self.active_calls_section(&live, cx));
         }
-        let (entries, loading, failed, has_more, clearing) = self
+        let (entries, loading, failed, clearing) = self
             .session()
             .map(|session| {
                 (
                     session.calls.recent_calls.rows().to_vec(),
                     session.calls.recent_calls_loading(),
                     session.calls.recent_calls_error(),
-                    !session.calls.recent_calls.next_offset().is_empty(),
                     session.calls.recent_calls_clearing(),
                 )
             })
@@ -224,8 +222,12 @@ impl QuillApp {
                                 cx.notify();
                             })),
                     );
-            } else if has_more {
-                list = list.child(loading_row("calls-loading-more", cx));
+            } else if loading {
+                list = list.child(
+                    div()
+                        .debug_selector(|| "calls-next-page-progress".into())
+                        .child(loading_row("calls-loading-more", cx)),
+                );
             }
         }
         list
@@ -241,24 +243,21 @@ impl QuillApp {
         now: &quill::local_time::CivilTime,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (label, is_video) = match &entry.content {
+        let (label, is_video, duration) = match &entry.content {
             MessageContent::Call {
                 is_video,
                 discard_reason,
                 duration,
             } => (
-                call_entry_label(
-                    *is_video,
-                    discard_reason,
-                    if count > 1 { 0 } else { *duration },
-                    entry.is_outgoing,
-                ),
+                call_entry_label(*is_video, discard_reason, 0, entry.is_outgoing),
                 *is_video,
+                (*duration > 0 && count == 1)
+                    .then(|| quill::telegram::envelope::format_duration(*duration)),
             ),
             MessageContent::GroupCallInvitation { .. } => {
-                (tr(keys::Q_OPS_GROUP_CALL).to_owned(), false)
+                (tr(keys::Q_OPS_GROUP_CALL).to_owned(), false, None)
             }
-            _ => (tr(keys::PROFILE_ACTION_SHORT_CALL).to_owned(), false),
+            _ => (tr(keys::PROFILE_ACTION_SHORT_CALL).to_owned(), false, None),
         };
         let peer = self.recent_call_peer(entry.chat_id);
         let name = peer
@@ -274,7 +273,12 @@ impl QuillApp {
         // short stamp beside the name.
         let spoken = quill::chatlist_calls::call_status(&when, now);
         let stamp = quill::local_time::chat_list_stamp(&when, now);
-        let status = quill::chatlist_calls::grouped_status(count, label.clone());
+        let status = quill::chatlist_calls::grouped_status(count, label);
+        let spoken_status = duration.as_ref().map_or_else(
+            || status.clone(),
+            |duration| format!("{status} · {duration}"),
+        );
+        let id = entry.id.0;
         let (arrow, arrow_color) = if missed {
             (IconName::ArrowDownLeft, Hsla::from(danger_soft()))
         } else if entry.is_outgoing {
@@ -290,63 +294,99 @@ impl QuillApp {
             });
         let chat_id = entry.chat_id;
         div()
-            .id(("call-row", entry.id.0 as u64))
-            .px_2()
-            .py_2()
-            .rounded_md()
             .flex()
             .items_center()
-            .gap_3()
-            .cursor_pointer()
-            .pressable(cx.theme())
-            .role(gpui_kit::Role::Button)
-            .aria_label(format!("{name}, {status}, {spoken}"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_listed_chat(chat_id, window, cx);
-            }))
-            .child(chat_avatar(
-                &name,
-                photo.as_deref(),
-                crate::ui::chat_row::CHAT_ROW_AVATAR,
-            ))
+            .gap_1()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .min_w_0()
+                Button::new(("call-row", entry.id.0 as u64))
+                    .ghost()
                     .flex_1()
+                    .min_w_0()
+                    .h_auto()
+                    .px_2()
+                    .py_2()
+                    .accessibility_label(format!("{name}, {spoken_status}, {spoken}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_listed_chat(chat_id, window, cx);
+                    }))
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_3()
+                            .child(chat_avatar(
+                                &name,
+                                photo.as_deref(),
+                                crate::ui::chat_row::CHAT_ROW_AVATAR,
+                            ))
                             .child(
                                 div()
-                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
                                     .min_w_0()
-                                    .font_semibold()
-                                    .overflow_hidden()
-                                    .when(missed, |this| this.text_color(Hsla::from(danger_soft())))
-                                    .child(name_line(&name)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(stamp),
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .font_semibold()
+                                                    .overflow_hidden()
+                                                    .when(missed, |this| {
+                                                        this.text_color(Hsla::from(danger_soft()))
+                                                    })
+                                                    .child(name_line(&name)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(stamp),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(
+                                                Icon::new(arrow)
+                                                    .size(px(14.))
+                                                    .text_color(arrow_color),
+                                            )
+                                            .child(
+                                                div()
+                                                    .debug_selector(move || {
+                                                        format!("call-kind-{id}")
+                                                    })
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .whitespace_normal()
+                                                    .child(status),
+                                            )
+                                            .when_some(duration, |row, duration| {
+                                                row.child(
+                                                    div()
+                                                        .debug_selector(move || {
+                                                            format!("call-duration-{id}")
+                                                        })
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .child(duration),
+                                                )
+                                            }),
+                                    ),
                             ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(Icon::new(arrow).size(px(14.)).text_color(arrow_color))
-                            .child(div().truncate().child(status)),
                     ),
             )
             .when_some(peer, |this, (user_id, _)| {

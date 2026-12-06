@@ -438,24 +438,24 @@ fn the_drag_limit_leaves_the_chat_its_minimum_and_the_gutters() {
 }
 
 #[test]
-fn a_panel_docks_only_beside_a_full_column() {
-    // 316 list column, then panel 300 + 16 and a 696 column with its two
-    // gutters: 316 + 316 + 728 = 1360.
+fn a_panel_docks_beside_a_conversation_at_its_minimum() {
+    // 316 list column, then panel 300 + 16 and the 380-point
+    // conversation with two gutters.
     let fits = shell_layout(ShellInput {
         panels: Some(INFO_PANEL_WIDTH),
-        ..floating(1360.)
+        ..floating(1044.)
     });
     assert_eq!(fits.panels, PanelPane::Column(INFO_PANEL_WIDTH));
     assert_eq!(fits.panel_column(), INFO_PANEL_WIDTH + 16.);
     let short = shell_layout(ShellInput {
         panels: Some(INFO_PANEL_WIDTH),
-        ..floating(1359.)
+        ..floating(1043.)
     });
     assert_eq!(short.panels, PanelPane::Over(INFO_PANEL_WIDTH));
     assert!(short.chat);
     // Over leaves the pane its width.
     assert_eq!(short.panel_column(), 0.);
-    assert_eq!(chat_pane_width(floating(1359.), &short), 1359. - 316.);
+    assert_eq!(chat_pane_width(floating(1043.), &short), 1043. - 316.);
     assert_eq!(short.chat_insets(0.), (316., 0.));
 }
 
@@ -535,13 +535,18 @@ fn the_drawer_ignores_docked_and_keeps_the_dragged_width() {
 }
 
 #[test]
-fn a_panel_in_the_drawer_band_is_over_the_chat() {
-    for width in [601., 700., 925.] {
+fn a_panel_in_the_drawer_band_docks_when_the_conversation_fits() {
+    for (width, pane) in [
+        (601., PanelPane::Over(SHARED_MEDIA_PANEL_WIDTH)),
+        (747., PanelPane::Over(SHARED_MEDIA_PANEL_WIDTH)),
+        (748., PanelPane::Column(SHARED_MEDIA_PANEL_WIDTH)),
+        (925., PanelPane::Column(SHARED_MEDIA_PANEL_WIDTH)),
+    ] {
         let layout = shell_layout(ShellInput {
             panels: Some(SHARED_MEDIA_PANEL_WIDTH),
             ..floating(width)
         });
-        assert_eq!(layout.panels, PanelPane::Over(SHARED_MEDIA_PANEL_WIDTH));
+        assert_eq!(layout.panels, pane, "{width} points");
         assert!(layout.chat);
     }
 }

@@ -7,7 +7,7 @@
 
 use super::app::{ChatListFilter, QuillApp};
 use super::chat_list_keys::ListRow;
-use super::chat_row::row_text_lines;
+use super::chat_row::{BadgeInk, muted_count_colors, row_text_lines};
 use super::context_menu_keys::context_menu_item;
 use super::pressable::PressableDiv;
 use super::*;
@@ -21,15 +21,23 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::chatlist_archive::{ArchiveRowSummary, COLLAPSED_BAR_HEIGHT};
-use quill::lang::{keys, tr, tr_with};
+use quill::lang::{keys, tr, trn_decimal};
 
 /// `lng_archived_name`.
 fn title() -> &'static str {
     tr(keys::ARCHIVED_NAME)
 }
 
-/// Muted unread counter (`PaintUnreadBadge` with `muted = true`).
-fn muted_badge(text: String, cx: &App) -> AnyElement {
+/// The fallback shows the same abbreviated count as the rail and exposes
+/// the exact total on the host row.
+fn muted_badge(count: i32, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (stroke, text) = muted_count_colors(BadgeInk::Own, theme.muted_foreground, theme.sidebar);
+    let label = if count > 999 {
+        format!("{}K", count / 1000)
+    } else {
+        count.to_string()
+    };
     div()
         .id("archive-unread")
         .flex_none()
@@ -40,16 +48,17 @@ fn muted_badge(text: String, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(cx.theme().muted_foreground.opacity(0.55))
-        .text_color(text_on_fill())
+        .border_1()
+        .border_color(stroke)
+        .text_color(text)
         .text_xs()
         .font_semibold()
-        .aria_label(tr_with(
-            keys::Q_CHATLIST_UNREAD_CHATS,
-            &[("text", &text.to_string())],
-        ))
-        .child(text)
+        .child(label)
         .into_any_element()
+}
+
+fn unread_description(count: i32) -> String {
+    trn_decimal(keys::Q_CHATLIST_UNREAD_CHATS_2, i64::from(count))
 }
 
 fn archive_disclosure(cx: &App) -> impl IntoElement {
@@ -120,7 +129,7 @@ impl QuillApp {
     pub(super) fn open_archive_folder(&mut self, cx: &mut Context<Self>) {
         self.set_chat_list_view(ChatListFilter::Archived, None);
         self.chat_list.tab = SidebarTab::Chats;
-        cx.notify();
+        self.notify_chat_list(cx);
     }
 
     /// Context-menu action: collapse / expand the row
@@ -156,7 +165,9 @@ impl QuillApp {
             .session()
             .and_then(|s| s.archive_row_summary())
             .unwrap_or_default();
-        let badge = summary.badge();
+        let badge = self
+            .session()
+            .and_then(super::folder_tabs::archive_folder_badge);
         let m = self.density();
         div()
             .id("archive-row")
@@ -172,6 +183,9 @@ impl QuillApp {
             .pressable(cx.theme())
             .role(Role::Button)
             .aria_label(format!("{} — {}", title(), summary.text()))
+            .when_some(badge, |row, badge| {
+                row.aria_description(unread_description(badge.count))
+            })
             // Clear on glass cards, as every chat row is.
             .bg(self.list_row_fill(cx))
             .on_click(cx.listener(|this, _, _, cx| this.open_archive_folder(cx)))
@@ -197,14 +211,15 @@ impl QuillApp {
                                     .items_center()
                                     .gap_2()
                                     .child(names_line(&summary, cx))
-                                    .when_some(badge, |this, text| {
-                                        this.child(muted_badge(text, cx))
+                                    .when_some(badge, |this, badge| {
+                                        this.child(muted_badge(badge.count, cx))
                                     }),
                             ),
                     )
                     .child(archive_disclosure(cx)),
             )
             .map(|row| self.chat_list_nav_row(row, ListRow::Archive, false, cx))
+            .test_support()
             .into_any_element()
     }
 
@@ -213,8 +228,7 @@ impl QuillApp {
     pub(super) fn archive_bar_element(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let badge = self
             .session()
-            .and_then(|s| s.archive_row_summary())
-            .and_then(|summary| summary.badge());
+            .and_then(super::folder_tabs::archive_folder_badge);
         div()
             .id("archive-bar")
             .w_full()
@@ -227,6 +241,9 @@ impl QuillApp {
             .pressable(cx.theme())
             .role(Role::Button)
             .aria_label(title())
+            .when_some(badge, |row, badge| {
+                row.aria_description(unread_description(badge.count))
+            })
             // Clear on glass cards, as every chat row is.
             .bg(self.list_row_fill(cx))
             .on_click(cx.listener(|this, _, _, cx| this.open_archive_folder(cx)))
@@ -252,10 +269,13 @@ impl QuillApp {
                     .flex_none()
                     .items_center()
                     .gap_2()
-                    .when_some(badge, |this, text| this.child(muted_badge(text, cx)))
+                    .when_some(badge, |this, badge| {
+                        this.child(muted_badge(badge.count, cx))
+                    })
                     .child(archive_disclosure(cx)),
             )
             .map(|row| self.chat_list_nav_row(row, ListRow::Archive, false, cx))
+            .test_support()
             .into_any_element()
     }
 

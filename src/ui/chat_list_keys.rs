@@ -163,13 +163,26 @@ impl ChatListKeys {
         self.search.keys() == Some(row)
     }
 
-    /// The selection Enter opens: the keys', else the pointer's, while it
-    /// is still among the results.
+    /// The keys' selection, else the pointer's, while it is still visible.
     pub(super) fn search_selection(&self) -> Option<SearchRow> {
         let order = self.search_order.take();
         let selection = self.search.current().filter(|row| order.contains(row));
         self.search_order.set(order);
         selection
+    }
+
+    /// In the absence of a selection, Enter opens the first result in the
+    /// displayed list. Frequent contacts require explicit selection.
+    pub(super) fn search_activation(&self) -> Option<SearchRow> {
+        self.search_selection().or_else(|| {
+            let order = self.search_order.take();
+            let result = order
+                .iter()
+                .copied()
+                .find(|row| !matches!(row, SearchRow::Top(_)));
+            self.search_order.set(order);
+            result
+        })
     }
 
     /// The result the keys (not the pointer) selected.
@@ -204,9 +217,8 @@ impl ChatListKeys {
         self.search_order()
     }
 
-    /// The search results are about to be drawn: start their order and
-    /// bounds afresh.
-    pub(super) fn begin_search_rows(&self) {
+    /// Discard the order and bounds from the previous search view.
+    pub(super) fn clear_search_rows(&self) {
         self.search_order.set(Vec::new());
         self.search_bounds.set(HashMap::new());
     }
@@ -225,17 +237,19 @@ impl ChatListKeys {
         found
     }
 
-    /// A prepaint listener for a container whose children are exactly
-    /// `rows`, with no heading (the top-people tiles).
-    pub(in crate::ui) fn tiles_bounds_recorder(
+    /// A prepaint listener keyed by each result's actual child index,
+    /// allowing other children such as media month headings.
+    pub(in crate::ui) fn indexed_search_bounds_recorder(
         &self,
-        rows: Vec<SearchRow>,
+        rows: Vec<(usize, SearchRow)>,
     ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
         let store = self.search_bounds.clone();
         move |bounds, _, _| {
             let mut map = store.take();
-            for (row, row_bounds) in rows.iter().zip(bounds.iter()) {
-                map.insert(*row, *row_bounds);
+            for &(index, row) in &rows {
+                if let Some(row_bounds) = bounds.get(index) {
+                    map.insert(row, *row_bounds);
+                }
             }
             store.set(map);
         }

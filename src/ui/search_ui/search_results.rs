@@ -12,7 +12,7 @@ impl QuillApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // The keys walk the results in the order this frame draws them.
-        self.chat_list.keys.begin_search_rows();
+        self.chat_list.keys.clear_search_rows();
         let session = self.session();
         let status = session
             .map(|s| s.search.search.status())
@@ -109,7 +109,13 @@ impl QuillApp {
         };
         let chats = only_channels(chats);
         let public_chats = only_channels(public_chats);
-        let has_results = !chats.is_empty() || !public_chats.is_empty() || !messages.is_empty();
+        let has_results = (show_chats && (!chats.is_empty() || !public_chats.is_empty()))
+            || (show_messages && !messages.is_empty());
+        let status = if status == SearchStateView::Ready && !has_results {
+            SearchStateView::Empty
+        } else {
+            status
+        };
         // Only states the results don't already show: still loading with
         // nothing yet, nothing found, failure.
         let hint = match status {
@@ -229,6 +235,8 @@ impl QuillApp {
                     div()
                         .id("search-status-hint")
                         .test_support()
+                        .role(Role::Status)
+                        .aria_label(hint.clone())
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(hint),
@@ -284,7 +292,9 @@ impl QuillApp {
                         },
                     )
                     .a11y_tag(quill::agent::ui_driver::redact::chat_tag(id.0));
-                    let row = self.chat_search_nav_row(row, SearchRow::Chat(id), cx);
+                    let row = self
+                        .chat_search_nav_row(row, SearchRow::Chat(id), cx)
+                        .test_support();
                     block = block.child(if recents {
                         // tdesktop: "Remove from Recent" on each entry.
                         div()

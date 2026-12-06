@@ -57,8 +57,10 @@ impl QuillApp {
                 SidebarMenuItem::new(tr(page.title()))
                     .icon(page_icon(page))
                     .active(current == Some(page))
-                    .on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |this, cx| this.show_settings_page(page, cx));
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            this.open_settings_sidebar_page(page, window, cx);
+                        });
                     })
             });
         let chrome = self.chrome();
@@ -71,6 +73,18 @@ impl QuillApp {
             .child(SidebarMenu::new().children(items))
             .footer(self.settings_sidebar_footer(cx))
             .into_any_element()
+    }
+
+    fn open_settings_sidebar_page(
+        &mut self,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_searching(window, cx) {
+            self.clear_settings_search(window, cx);
+        }
+        self.show_settings_page(page, cx);
     }
 
     /// Back to the chats, the window's title and your profile.
@@ -137,8 +151,8 @@ impl QuillApp {
                 .tab_index(0)
                 .hover(|this| this.bg(cx.theme().sidebar_accent))
                 .focus_ring_visible(cx.theme())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_settings_page(Page::Account, cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_settings_sidebar_page(Page::Account, window, cx);
                 }))
                 .child(crate::ui::chat_row::chat_avatar(
                     &name,

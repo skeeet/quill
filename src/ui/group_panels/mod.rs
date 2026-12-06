@@ -256,7 +256,11 @@ impl QuillApp {
 
     /// Close the conversation inspector and return to its disclosure.
     pub(super) fn dismiss_header_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overlay_had_focus = self.frame.panel_overlay.scope.contains_focused(window, cx);
         self.close_info_panel(cx);
+        if overlay_had_focus {
+            return;
+        }
         let has_disclosure = !self.windows.in_window()
             && self.session().is_some_and(|session| {
                 session.open_chat_id().is_some_and(|chat| {
@@ -474,6 +478,7 @@ impl QuillApp {
                         .child(div().font_semibold().child(title))
                         .child(
                             Button::new("info-panel-close")
+                                .track_focus(&self.frame.panel_overlay.info_close)
                                 .accessibility_label(tr(keys::Q_PEOPLE_CLOSE_INFORMATION_PANEL))
                                 .icon(IconName::X)
                                 .ghost()
@@ -498,6 +503,19 @@ impl QuillApp {
         )
     }
 
+    /// The title shared by the panel header and its accessible overlay.
+    pub(super) fn info_panel_title(&self, target: InfoPanelTarget) -> Option<&'static str> {
+        Some(match target {
+            InfoPanelTarget::User(id) => tr(person_info_title(self.session()?, id)),
+            InfoPanelTarget::SavedMessages => tr(keys::SAVED_MESSAGES),
+            InfoPanelTarget::Supergroup(id) => tr(supergroup_info_title(self.session()?, id)),
+            InfoPanelTarget::BasicGroup(_) => tr(keys::INFO_GROUP_TITLE),
+            InfoPanelTarget::Statistics(_) => tr(keys::Q_PEOPLE_STATISTICS),
+            InfoPanelTarget::Community(_) => tr(keys::Q_PEOPLE_COMMUNITY_INFO),
+            InfoPanelTarget::Earn(panel) => panel.title(),
+        })
+    }
+
     /// Title and content of the open info panel, shared by the right
     /// column and the profile modal.
     pub(super) fn info_panel_parts(
@@ -505,43 +523,20 @@ impl QuillApp {
         cx: &mut Context<Self>,
     ) -> Option<(&'static str, AnyElement)> {
         let target = self.shown_info_target()?;
-        let (title, content) = match target {
-            InfoPanelTarget::User(user_id) => (
-                tr(person_info_title(self.session()?, user_id)),
-                self.user_info_panel(user_id, cx),
-            ),
-            InfoPanelTarget::SavedMessages => (
-                tr(keys::SAVED_MESSAGES),
-                self.saved_messages_cover(cx)
-                    .children(self.media_counts_section(0, cx))
-                    .into_any_element(),
-            ),
-            InfoPanelTarget::Supergroup(supergroup_id) => (
-                tr(supergroup_info_title(self.session()?, supergroup_id)),
-                self.supergroup_info_panel(supergroup_id, cx),
-            ),
-            // Slice G1: basic-group info panel (members, permissions,
-            // invite link, leave/delete).
-            InfoPanelTarget::BasicGroup(basic_group_id) => (
-                tr(keys::INFO_GROUP_TITLE),
-                self.basic_group_info_panel(basic_group_id, cx),
-            ),
-            // Phase D2: channel/group statistics view.
-            InfoPanelTarget::Statistics(chat_id) => (
-                tr(keys::Q_PEOPLE_STATISTICS),
-                self.chat_statistics_panel(chat_id, cx),
-            ),
-            // Slice G10: community info (name edit, counts, chats).
-            InfoPanelTarget::Community(community_id) => (
-                tr(keys::Q_PEOPLE_COMMUNITY_INFO),
-                self.community_info_panel(community_id, cx),
-            ),
-            InfoPanelTarget::Earn(panel) => (
-                panel.title(),
-                div()
-                    .children(self.earn_panel(panel, cx))
-                    .into_any_element(),
-            ),
+        let title = self.info_panel_title(target)?;
+        let content = match target {
+            InfoPanelTarget::User(id) => self.user_info_panel(id, cx),
+            InfoPanelTarget::SavedMessages => self
+                .saved_messages_cover(cx)
+                .children(self.media_counts_section(0, cx))
+                .into_any_element(),
+            InfoPanelTarget::Supergroup(id) => self.supergroup_info_panel(id, cx),
+            InfoPanelTarget::BasicGroup(id) => self.basic_group_info_panel(id, cx),
+            InfoPanelTarget::Statistics(id) => self.chat_statistics_panel(id, cx),
+            InfoPanelTarget::Community(id) => self.community_info_panel(id, cx),
+            InfoPanelTarget::Earn(panel) => div()
+                .children(self.earn_panel(panel, cx))
+                .into_any_element(),
         };
         Some((title, content))
     }

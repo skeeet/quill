@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 register_demos![
     DemoSpec::chats(
         "ready-calls-history",
-        "screenshot demo — call history loading more"
+        "screenshot demo — recent call history"
     )
     .setup(QuillApp::demo_calls_history),
     DemoSpec::chats(

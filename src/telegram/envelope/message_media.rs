@@ -138,12 +138,14 @@ pub struct AlbumCoverThumb {
     pub file_id: FileId,
 }
 
-/// Typed `file` + `localFile` (no `remoteFile.id` — that can be an HTTP URL).
+/// Typed `file` + `localFile` + `remoteFile.unique_id` (no `remoteFile.id`
+/// — that can be an HTTP URL).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedFile {
     pub id: FileId,
     pub size: i64,
     pub expected_size: i64,
+    pub remote_unique_id: String,
     pub local: LocalFileState,
 }
 
@@ -537,6 +539,12 @@ pub(crate) fn parse_file(value: Option<&Value>) -> Result<ParsedFile, ParseError
         id: FileId(id),
         size: int53_or_zero(value.get("size")),
         expected_size: int53_or_zero(value.get("expected_size")),
+        remote_unique_id: value
+            .get("remote")
+            .and_then(|r| r.get("unique_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         local: {
             let state = LocalFileState::from_parts(
                 local

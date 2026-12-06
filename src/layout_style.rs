@@ -135,15 +135,15 @@ pub enum Look {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectedRow {
     Tint,
-    Solid,
+    Card,
 }
 
 impl Look {
-    /// Lines tint the open chat's row; cards fill it with the accent.
+    /// Lines tint the open chat's row. Cards use a quiet fill and a selection mark.
     pub fn selected_row(self) -> SelectedRow {
         match self {
             Look::Lines => SelectedRow::Tint,
-            Look::Cards => SelectedRow::Solid,
+            Look::Cards => SelectedRow::Card,
         }
     }
 }

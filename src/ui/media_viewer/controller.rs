@@ -200,21 +200,91 @@ impl QuillApp {
         }
     }
 
-    /// A zero-size element holding the viewer's key focus, so a Space
-    /// key-up reaches the window's listeners when nothing else has focus.
-    pub(super) fn viewer_key_focus_probe(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let focus = self
-            .viewer
-            .controls
-            .focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
+    /// Give the canvas initial keyboard focus and group the viewer's
+    /// controls under it, so closing can restore the workspace focus.
+    pub(super) fn viewer_key_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        self.viewer_focus(window, cx).canvas.clone()
+    }
+
+    pub(in crate::ui) fn with_viewer_focus(
+        &mut self,
+        viewer: AnyElement,
+        foreground: impl IntoIterator<Item = AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focus = self.viewer_focus(window, cx).foreground.clone();
         div()
-            .id("media-viewer-key-focus")
             .absolute()
-            .size_0()
-            .track_focus(&focus)
+            .inset_0()
+            .tab_group()
+            .child(viewer)
+            .children(foreground)
+            .focus_trap("media-viewer-focus", &focus)
             .into_any_element()
+    }
+
+    fn viewer_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> &crate::ui::video_player::controls::ViewerKeyFocus {
+        let scope = self.window_scope_of(window);
+        self.viewer.controls.focus.get_or_insert_with(|| {
+            let return_to = window.focused(cx).map(|focus| focus.downgrade());
+            let canvas = cx.focus_handle();
+            let foreground = cx.focus_handle();
+            window.focus(&canvas, cx);
+            let on_controls =
+                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    if window.last_input_was_keyboard() {
+                        this.in_window_scope(scope, cx, |this, cx| {
+                            if this
+                                .viewer
+                                .controls
+                                .focus
+                                .as_ref()
+                                .is_some_and(|focus| focus.controls_focused(window, cx))
+                            {
+                                this.hold_viewer_toolbar(cx);
+                            }
+                        });
+                    }
+                };
+            let release = move |this: &mut Self, cx: &mut Context<Self>| {
+                this.in_window_scope(scope, cx, |this, cx| {
+                    if this.viewer.visibility.release_keyboard() {
+                        this.viewer_note_activity(cx);
+                    }
+                });
+            };
+            let subscriptions = [
+                cx.on_focus_in(&canvas, window, on_controls),
+                cx.on_blur(&canvas, window, on_controls),
+                cx.on_focus(&canvas, window, move |this, _, cx| release(this, cx)),
+                cx.on_focus_out(&canvas, window, move |this, _, _, cx| release(this, cx)),
+            ];
+            crate::ui::video_player::controls::ViewerKeyFocus {
+                canvas,
+                foreground,
+                return_to,
+                _controls_focus: subscriptions,
+            }
+        })
+    }
+
+    pub(super) fn hold_viewer_toolbar(&mut self, cx: &mut Context<Self>) {
+        if self.viewer.state.is_open() && !self.viewer.visibility.keyboard_held() {
+            let hidden = self.viewer.visibility.is_hidden();
+            self.viewer.visibility.hold_for_keyboard();
+            if hidden {
+                self.notify_viewer_panel(cx);
+            }
+        }
     }
 
     /// The window's activation changed: once it is in the background a
@@ -232,8 +302,8 @@ impl QuillApp {
         }
     }
 
-    /// The viewer closed: let go of the key probe (Space focuses it when
-    /// nothing else has focus), so the window's keys go back to the app.
+    /// Restore the workspace focus after the viewer closes. An action
+    /// that moved focus outside the viewer already chose where it belongs.
     pub(in crate::ui) fn release_viewer_key_probe(
         &mut self,
         window: &mut Window,
@@ -243,9 +313,17 @@ impl QuillApp {
             return;
         }
         if let Some(focus) = self.viewer.controls.focus.take()
-            && focus.is_focused(window)
+            && focus.canvas.contains_focused(window, cx)
         {
-            window.blur(cx);
+            if let Some(previous) = focus
+                .return_to
+                .and_then(|focus| focus.upgrade())
+                .filter(|focus| focus.is_rendered(window))
+            {
+                window.focus(&previous, cx);
+            } else {
+                window.blur(cx);
+            }
         }
     }
 
@@ -267,9 +345,9 @@ impl QuillApp {
             return;
         }
         if window.focused(cx).is_none()
-            && let Some(focus) = self.viewer.controls.focus.clone()
+            && let Some(focus) = self.viewer.controls.focus.as_ref()
         {
-            window.focus(&focus, cx);
+            window.focus(&focus.canvas, cx);
         }
         let timer = self.spawn_scoped(cx, async move |this, cx| {
             cx.background_executor()

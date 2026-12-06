@@ -150,7 +150,7 @@ impl QuillApp {
         let slot = self.windows.view_in_place().or(self.slices.app_only_id());
         let history = match self.conversation_frame() {
             ConversationFrame::Floating(_) => self.conversation_view_id(),
-            ConversationFrame::Stacked { .. } => None,
+            ConversationFrame::Stacked => None,
         };
         slot.into_iter().chain(history).collect()
     }

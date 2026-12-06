@@ -400,9 +400,8 @@ fn a_custom_emoji_menu_sets_and_removes_the_status_with_undo(cx: &mut TestAppCon
     let first = 5001;
     menu_pick(&app, vcx, first, "Set Status");
     assert_eq!(my_status(&app, vcx), first);
-    assert_eq!(note(&app, vcx), "Emoji status set. Undo");
-    // A click on the toast is its Undo: no status, as before.
-    vcx.update(|window, cx| window.click("status-toast", cx));
+    assert_eq!(note(&app, vcx), "Emoji status set.");
+    vcx.update(|window, cx| window.click("status-toast-action", cx));
     frames(vcx);
     assert_eq!(my_status(&app, vcx), 0);
 
@@ -415,8 +414,8 @@ fn a_custom_emoji_menu_sets_and_removes_the_status_with_undo(cx: &mut TestAppCon
         0,
         "the emoji that is the status removes it"
     );
-    assert_eq!(note(&app, vcx), "Emoji status removed. Undo");
-    vcx.update(|window, cx| window.click("status-toast", cx));
+    assert_eq!(note(&app, vcx), "Emoji status removed.");
+    vcx.update(|window, cx| window.click("status-toast-action", cx));
     frames(vcx);
     assert_eq!(my_status(&app, vcx), first, "Undo puts the status back");
 }

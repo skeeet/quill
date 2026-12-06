@@ -7,7 +7,10 @@ use super::app::QuillApp;
 const VIEWER_TOP_BAR: f32 = 56.0;
 /// Width kept free on each side of the media for the prev/next arrows.
 const VIEWER_SIDE_LANE: f32 = 80.0;
-use super::message_media::{file_is_downloading, format_bytes, viewer_display_path};
+use super::message_media::{
+    file_is_downloading, file_is_ready, format_bytes, viewer_display_path,
+    viewer_display_path_or_saved,
+};
 use super::message_text::rich_text_line;
 use super::*;
 use gpui_kit::component::button::*;

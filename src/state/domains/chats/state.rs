@@ -25,7 +25,7 @@ pub enum BackgroundSearch {
     /// This search is out.
     Waiting(RequestId),
     /// The answer to this search.
-    Found(RequestId, Background),
+    Found(RequestId, Box<Background>),
     /// This search failed, with the reason.
     Failed(RequestId, String),
 }

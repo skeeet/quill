@@ -492,7 +492,6 @@
 "qll_ops_open_fragment" = "Открыть Fragment";
 "qll_ops_open_link" = "Открыть ссылку";
 "qll_ops_open_on_map" = "Открыть на карте";
-"qll_ops_open_shared_media_message" = "Открыть сообщение из общих медиа {0}";
 "qll_ops_open_source_licenses" = "Лицензии открытого ПО";
 "qll_ops_open_this_link" = "Открыть эту ссылку?";
 "qll_ops_opening" = "Открываем @{username}…";

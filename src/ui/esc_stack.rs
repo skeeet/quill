@@ -266,6 +266,17 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
         |app| app.share.forward.picker_open(),
         |app, window, cx| app.close_forward_picker(window, cx)
     ),
+    // Global Search above the workspace, or beside it with focus in Search.
+    layer!(
+        "foreground-search",
+        QuillApp::global_search_over_workspace,
+        cancel_global_search
+    ),
+    layer!(
+        "floating-inspector",
+        |app| app.panel_overlay_in_front(),
+        |app, _, cx| app.dismiss_panel_overlay(cx)
+    ),
     // The chat list peeking over the conversation (`sidebar_reveal`).
     layer!(
         "sidebar-peek",
@@ -323,17 +334,7 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
             .is_some_and(|chat| app.pinned_list_open_for(chat)),
         |app, window, cx| app.dismiss_pinned_list(window, cx)
     ),
-    layer!("search", |app| app.search_is_open(), |app, window, cx| {
-        let query = app.search_ui.input.read(cx).value().to_string();
-        if query.trim().is_empty() {
-            app.close_search_ui(window, cx);
-        } else {
-            app.search_ui
-                .input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            app.sync_search_query("", cx);
-        }
-    }),
+    layer!("search", QuillApp::search_is_open, cancel_global_search),
     // Selection mode first: Escape leaves it before a reply or edit header
     // goes (tdesktop `HistoryWidget::escape`).
     layer!(
@@ -342,7 +343,7 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
             .session()
             .and_then(|session| session.open_chat_id())
             .is_some_and(|chat| app.selecting_in(chat)),
-        |app, window, cx| app.end_selection(window, cx)
+        |app, window, cx| app.cancel_selection(window, cx)
     ),
     layer!(
         "pending-reply",
@@ -388,6 +389,17 @@ pub(super) static ESC_LAYERS: &[EscLayer] = &[
         |app, window, cx| app.dismiss_header_info(window, cx)
     ),
 ];
+
+fn cancel_global_search(app: &mut QuillApp, window: &mut Window, cx: &mut Context<QuillApp>) {
+    if app.search_ui.input.read(cx).value().trim().is_empty() {
+        app.close_search_ui(window, cx);
+    } else {
+        app.search_ui
+            .input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        app.sync_search_query("", cx);
+    }
+}
 
 /// Layers that give focus back to whatever had it before they opened.
 const FOCUS_RETURN_LAYERS: &[&str] = &[
@@ -524,11 +536,28 @@ impl QuillApp {
     }
 
     /// The main window's topmost open layer, if any.
-    pub(super) fn topmost_esc_layer(&self) -> Option<&'static EscLayer> {
+    pub(super) fn topmost_esc_layer(&self, window: &Window, cx: &App) -> Option<&'static EscLayer> {
+        let settings = self.settings.open();
+        let search_focused =
+            self.search_is_open() && self.focus_sidebar.contains_focused(window, cx);
         ESC_LAYERS
             .iter()
             .filter(|layer| !CALL_WINDOW_LAYERS.contains(&layer.name))
-            .find(|layer| (layer.is_open)(self))
+            // Search state survives while Settings replaces the chat columns.
+            .filter(|layer| {
+                !settings
+                    || !matches!(
+                        layer.name,
+                        "chat-search-sender"
+                            | "chat-search-list"
+                            | "chat-search"
+                            | "foreground-search"
+                            | "search"
+                    )
+            })
+            .find(|layer| {
+                (search_focused && layer.name == "foreground-search") || (layer.is_open)(self)
+            })
     }
 
     /// Escape: close the topmost open layer and nothing else. Returns
@@ -541,7 +570,7 @@ impl QuillApp {
         if self.account.passcode.is_locked() {
             return false;
         }
-        let Some(layer) = self.topmost_esc_layer() else {
+        let Some(layer) = self.topmost_esc_layer(window, cx) else {
             return false;
         };
         (layer.close)(self, window, cx);
@@ -632,7 +661,11 @@ mod dispatch_tests {
     }
 
     fn top(app: &Entity<QuillApp>, cx: &mut VisualTestContext) -> Option<&'static str> {
-        app.read_with(cx, |app, _| app.topmost_esc_layer().map(|l| l.name))
+        cx.update(|window, cx| {
+            app.read(cx)
+                .topmost_esc_layer(window, cx)
+                .map(|layer| layer.name)
+        })
     }
 
     fn any_rule() -> crate::ui::privacy::PrivacyEditorTarget {

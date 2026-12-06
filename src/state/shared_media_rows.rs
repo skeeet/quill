@@ -15,8 +15,8 @@ pub const GRID_GAP: f32 = 2.;
 const MIN_TILE: f32 = 82.;
 /// A month header row.
 pub const HEADER_HEIGHT: f32 = 28.;
-/// The Load more row.
-pub const MORE_HEIGHT: f32 = 52.;
+/// Height reserved for progress and a two-line retry footer.
+pub const MORE_HEIGHT: f32 = 72.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridLayout {

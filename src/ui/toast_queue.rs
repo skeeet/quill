@@ -36,13 +36,42 @@ struct Showing {
     timer: Timer,
 }
 
-/// The visible toast's time: running, or stopped while hovered.
+/// The visible toast's time: running, or stopped while someone interacts with it.
 #[derive(Clone, Copy, Debug)]
-enum Timer {
+pub(super) enum Timer {
     /// Ticking since `since`, with `left` left at that moment.
     Running { left: Duration, since: Instant },
     /// Stopped with `left` left.
-    Paused { left: Duration },
+    Paused { left: Duration, by: Pause },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Pause {
+    Pointer,
+    Focus,
+    PointerAndFocus,
+}
+
+impl Timer {
+    pub(super) fn hovered(self) -> bool {
+        matches!(
+            self,
+            Self::Paused {
+                by: Pause::Pointer | Pause::PointerAndFocus,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn action_focused(self) -> bool {
+        matches!(
+            self,
+            Self::Paused {
+                by: Pause::Focus | Pause::PointerAndFocus,
+                ..
+            }
+        )
+    }
 }
 
 /// The wake-up scheduled for the visible toast's deadline. The queue owns
@@ -76,14 +105,54 @@ impl Wake {
     }
 }
 
-impl Showing {
-    fn left(&self, now: Instant) -> Duration {
-        match self.timer {
-            Timer::Running { left, since } => {
+impl Timer {
+    pub(super) fn running(left: Duration, since: Instant) -> Self {
+        Self::Running { left, since }
+    }
+
+    pub(super) fn deadline(self) -> Option<Instant> {
+        match self {
+            Self::Running { left, since } => Some(since + left),
+            Self::Paused { .. } => None,
+        }
+    }
+
+    fn left(self, now: Instant) -> Duration {
+        match self {
+            Self::Running { left, since } => {
                 left.saturating_sub(now.saturating_duration_since(since))
             }
-            Timer::Paused { left } => left,
+            Self::Paused { left, .. } => left,
         }
+    }
+
+    pub(super) fn set_interaction(&mut self, hovered: bool, focused: bool, now: Instant) {
+        let left = self.left(now);
+        *self = match (hovered, focused) {
+            (false, false) => Self::Running { left, since: now },
+            (true, false) => Self::Paused {
+                left,
+                by: Pause::Pointer,
+            },
+            (false, true) => Self::Paused {
+                left,
+                by: Pause::Focus,
+            },
+            (true, true) => Self::Paused {
+                left,
+                by: Pause::PointerAndFocus,
+            },
+        };
+    }
+}
+
+impl Showing {
+    fn left(&self, now: Instant) -> Duration {
+        self.timer.left(now)
+    }
+
+    fn set_interaction(&mut self, hovered: bool, focused: bool, now: Instant) {
+        self.timer.set_interaction(hovered, focused, now);
     }
 }
 
@@ -270,7 +339,7 @@ impl ToastQueue {
                     left: full,
                     since: now,
                 },
-                Timer::Paused { .. } => Timer::Paused { left: full },
+                Timer::Paused { by, .. } => Timer::Paused { left: full, by },
             };
             return;
         }
@@ -300,8 +369,8 @@ impl ToastQueue {
         }
     }
 
-    /// The window `closed` went: its toasts move to the main window, and a
-    /// hover there can never end, so the visible toast's timer runs again.
+    /// The window `closed` went: its toasts move to the main window and
+    /// the visible toast's timer resumes without the old hover or focus.
     pub(crate) fn window_closed(&mut self, closed: ChatId, now: Instant) {
         let showing_there = self
             .showing
@@ -317,7 +386,7 @@ impl ToastQueue {
             toast.host = None;
         }
         if showing_there {
-            self.set_hovered(false, now);
+            self.pointer_gone(now);
         }
     }
 
@@ -338,7 +407,7 @@ impl ToastQueue {
         let hovered = self
             .showing
             .take()
-            .is_some_and(|showing| matches!(showing.timer, Timer::Paused { .. }));
+            .is_some_and(|showing| showing.timer.hovered());
         if let Some(next) = self.waiting.pop_front() {
             self.show(next, hovered, now);
         }
@@ -352,20 +421,22 @@ impl ToastQueue {
         let Some(showing) = self.showing.as_mut() else {
             return;
         };
-        let left = showing.left(now);
-        match (hovered, showing.timer) {
-            (true, Timer::Running { .. }) => showing.timer = Timer::Paused { left },
-            (false, Timer::Paused { .. }) => showing.timer = Timer::Running { left, since: now },
-            _ => {}
+        showing.set_interaction(hovered, showing.timer.action_focused(), now);
+    }
+
+    /// Keyboard focus on the action pauses the same timer independently of hover.
+    pub(crate) fn set_action_focused(&mut self, focused: bool, now: Instant) {
+        if let Some(showing) = self.showing.as_mut()
+            && showing.timer.action_focused() != focused
+        {
+            showing.set_interaction(showing.timer.hovered(), focused, now);
         }
     }
 
-    /// The pointer cannot be over the toast any more (the lock layer draws
-    /// none, or its window went): a hover that never ends would pause it for
-    /// good and queue every later toast behind it.
+    /// The toast cannot be hovered or focused after its window closes or locks.
     pub(crate) fn pointer_gone(&mut self, now: Instant) {
         if let Some(showing) = self.showing.as_mut()
-            && let Timer::Paused { left } = showing.timer
+            && let Timer::Paused { left, .. } = showing.timer
         {
             showing.timer = Timer::Running { left, since: now };
         }
@@ -394,6 +465,13 @@ impl ToastQueue {
         now.checked_add(left)
     }
 
+    #[cfg(all(test, feature = "demo-capture"))]
+    pub(crate) fn action_focus_holds_timer(&self) -> bool {
+        self.showing
+            .as_ref()
+            .is_some_and(|showing| showing.timer.action_focused())
+    }
+
     /// Whether this note is on screen or still waiting.
     pub(crate) fn holds(&self, note: &StatusNote) -> bool {
         self.visible() == Some(note) || self.waiting.iter().any(|toast| &toast.note == note)
@@ -409,7 +487,10 @@ impl ToastQueue {
         let left = toast.note.toast_duration();
         self.showing = Some(Showing {
             timer: if hovered {
-                Timer::Paused { left }
+                Timer::Paused {
+                    left,
+                    by: Pause::Pointer,
+                }
             } else {
                 Timer::Running { left, since: now }
             },
@@ -505,6 +586,39 @@ mod tests {
         assert_eq!(queue.deadline(secs(t0, 60)), Some(secs(t0, 61)));
         queue.tick(secs(t0, 61));
         assert_eq!(text(&queue), None);
+    }
+
+    #[test]
+    fn action_focus_and_hover_each_hold_the_toast() {
+        let t0 = Instant::now();
+        let mut queue = ToastQueue::default();
+        queue.push(StatusNote::info("Saved"), t0);
+        queue.set_action_focused(true, secs(t0, 1));
+        queue.set_hovered(true, secs(t0, 2));
+        queue.set_hovered(false, secs(t0, 3));
+        queue.tick(secs(t0, 5));
+        assert_eq!(text(&queue), Some("Saved"));
+        assert_eq!(queue.deadline(secs(t0, 5)), None);
+
+        queue.set_hovered(true, secs(t0, 6));
+        queue.set_action_focused(false, secs(t0, 7));
+        assert_eq!(queue.deadline(secs(t0, 7)), None);
+        queue.set_hovered(false, secs(t0, 8));
+        assert_eq!(queue.deadline(secs(t0, 8)), Some(secs(t0, 10)));
+        queue.tick(secs(t0, 10));
+        assert_eq!(text(&queue), None);
+    }
+
+    #[test]
+    fn the_next_toast_does_not_inherit_keyboard_focus_pause() {
+        let t0 = Instant::now();
+        let mut queue = ToastQueue::default();
+        queue.push(StatusNote::info("Saved"), t0);
+        queue.push(StatusNote::info("Copied"), t0);
+        queue.set_action_focused(true, t0);
+        queue.dismiss_by_click(secs(t0, 3));
+        assert_eq!(text(&queue), Some("Copied"));
+        assert_eq!(queue.deadline(secs(t0, 3)), Some(secs(t0, 6)));
     }
 
     #[test]

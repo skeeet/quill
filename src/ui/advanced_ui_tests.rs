@@ -349,7 +349,7 @@ fn a_password_holding_testmode_does_not_switch_environments(cx: &mut TestAppCont
 /// A release the check finds downloads at once on a copy that can replace
 /// itself; a copy a package manager owns only shows it.
 #[gpui_kit::test]
-fn a_release_the_check_finds_downloads_on_its_own(cx: &mut TestAppContext) {
+fn a_release_the_check_finds_downloads_only_after_opt_in(cx: &mut TestAppContext) {
     use quill::updater::{RELEASES_URL, ReleaseAsset, ReleaseInfo, UpdateState};
     let _forced = quill::update_install::force_answers();
     let (app, _shell, mut vcx) = new_app(cx);
@@ -371,6 +371,7 @@ fn a_release_the_check_finds_downloads_on_its_own(cx: &mut TestAppContext) {
         quill::update_install::Unavailable::PackageManager,
     )));
     app.update_in(vcx, |app, _, cx| {
+        app.preferences.automatic_updates = true;
         app.apply_check_result(UpdateState::Available(release.clone()), cx);
         assert!(
             matches!(app.preferences.update_state, UpdateState::Available(_)),
@@ -380,7 +381,10 @@ fn a_release_the_check_finds_downloads_on_its_own(cx: &mut TestAppContext) {
     // Forced: the download in the background refuses at once, offline.
     quill::update_install::force_self_update_available(Some(Ok(())));
     app.update_in(vcx, |app, _, cx| {
-        app.preferences.update_state = UpdateState::Idle;
+        app.preferences.automatic_updates = false;
+        app.apply_check_result(UpdateState::Available(release.clone()), cx);
+        assert!(matches!(app.preferences.update_state, UpdateState::Available(..)));
+        app.preferences.automatic_updates = true;
         app.apply_check_result(UpdateState::Available(release.clone()), cx);
         assert!(
             matches!(&app.preferences.update_state, UpdateState::Downloading(r, ..) if r.version == "999.0.0"),
@@ -422,6 +426,7 @@ fn the_timer_checks_again_after_a_failed_download(cx: &mut TestAppContext) {
     quill::update_install::force_self_update_available(Some(Ok(())));
     quill::updater::force_latest_release(Some(valid.clone()));
     app.update_in(&mut vcx, |app, _, cx| {
+        app.preferences.automatic_updates = true;
         app.preferences.update_state = UpdateState::DownloadFailed(valid.clone(), "stopped");
         app.recheck_for_updates(cx);
         assert!(
@@ -462,6 +467,7 @@ fn a_low_disk_holds_the_update_download_until_it_is_healthy(cx: &mut TestAppCont
     };
     quill::update_install::force_self_update_available(Some(Ok(())));
     app.update_in(vcx, |app, _, cx| {
+        app.preferences.automatic_updates = true;
         app.apply_disk_reading(Some(FLOORS.warn - 1), cx);
         app.apply_check_result(UpdateState::Available(release.clone()), cx);
         assert!(

@@ -16,11 +16,12 @@ use std::time::Duration;
 struct Strip {
     selected: usize,
     badge: bool,
+    jitter: f32,
 }
 
 impl Render for Strip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let badge_width = if self.badge { 40. } else { 4. };
+        let badge_width = (if self.badge { 40. } else { 4. }) + self.jitter;
         div().w(px(500.)).child(
             TabBar::new("test-folder-tabs")
                 .underline()
@@ -52,6 +53,7 @@ fn open(cx: &mut TestAppContext) -> Option<(VisualTestContext, Entity<Strip>)> {
         let strip = cx.new(|_| Strip {
             selected: 0,
             badge: false,
+            jitter: 0.,
         });
         view = Some(strip.clone());
         Root::new(strip, window, cx)
@@ -109,5 +111,143 @@ fn indicator_still_springs_when_the_selection_moves(cx: &mut TestAppContext) {
     assert!(
         end.origin.x > mid.origin.x,
         "still travelling after 3 frames"
+    );
+}
+
+#[gpui_kit::test]
+fn indicator_ignores_subpixel_bounds_jitter_mid_spring(cx: &mut TestAppContext) {
+    let Some((mut vcx, strip)) = open(cx) else {
+        panic!("window did not open");
+    };
+    strip.update(&mut vcx, |s, cx| {
+        s.selected = 2;
+        cx.notify();
+    });
+    for _ in 0..2 {
+        frame(&mut vcx);
+    }
+    let before_jitter = vcx.debug_bounds("tab-indicator").expect("indicator drawn");
+    // Subpixel width change (<= 0.5 px) while a selection spring is running
+    // must not bump the jump counter and snap the indicator to the target.
+    strip.update(&mut vcx, |s, cx| {
+        s.jitter = 0.25;
+        cx.notify();
+    });
+    frame(&mut vcx);
+    let after_jitter = vcx.debug_bounds("tab-indicator").expect("indicator drawn");
+    for _ in 0..60 {
+        frame(&mut vcx);
+    }
+    let settled = vcx.debug_bounds("tab-indicator").expect("indicator drawn");
+    assert!(
+        after_jitter.origin.x >= before_jitter.origin.x,
+        "indicator should not rewind on subpixel jitter"
+    );
+    assert!(
+        settled.origin.x - after_jitter.origin.x > px(5.),
+        "subpixel jitter should keep the spring running instead of snapping ({after_jitter:?} vs {settled:?})"
+    );
+}
+
+#[gpui_kit::test]
+fn classic_folder_switch_springs_underline_on_animation_layer(cx: &mut TestAppContext) {
+    use super::FolderSlotKind;
+    use crate::ui::app::QuillApp;
+    use crate::ui::appearance::own_appearance_prefs;
+    use crate::ui::keybindings::bind_keys;
+    use crate::ui::screenshot_demo::ScreenshotDemo;
+    use crate::ui::shell::QuillShell;
+    use gpui_kit::Focusable;
+    use quill::layout_style::LayoutStyle;
+
+    let _prefs = own_appearance_prefs("quill-classic-folder-switch");
+    quill::settings::use_isolated_app_root(quill::scratch::process_dir(
+        "quill-classic-folder-switch",
+    ));
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.update(bind_keys);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot_in = slot.clone();
+    let handle = cx.open_window(size(px(1200.), px(800.)), move |window, cx| {
+        let view = cx.new(|cx| {
+            QuillApp::new_with_demo(window, cx, None, Some(ScreenshotDemo::named("ready-chats")))
+        });
+        *slot_in.borrow_mut() = Some(view.clone());
+        let focus = view.focus_handle(cx);
+        window.focus(&focus, cx);
+        let shell = cx.new(|_| QuillShell::new(view));
+        Root::new(shell, window, cx)
+    });
+    let app: Entity<QuillApp> = slot.borrow().clone().expect("app");
+    let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| appearance.layout = LayoutStyle::Classic);
+    });
+    vcx.run_until_parked();
+    for _ in 0..4 {
+        vcx.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+        });
+        vcx.run_until_parked();
+    }
+    let _ = crate::ui::frame_clock::frames_over(&mut vcx, 1);
+
+    let start = app
+        .read_with(&vcx, |app, _| app.folders.tabs_underline.drawn_bounds())
+        .expect("underline drawn");
+
+    // Switch to the Unread folder slot via the folder-tab action path.
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.select_folder_slot(FolderSlotKind::Unread, window, cx);
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let _ = crate::ui::frame_clock::take_slice_renders();
+
+    // Advance a few 16ms frames: the underline should spring toward Unread
+    // solely on Sidebar's live AnimationLayer without re-rendering Sidebar.
+    for _ in 0..3 {
+        vcx.executor().advance_clock(Duration::from_millis(16));
+        vcx.run_until_parked();
+    }
+    let mid = app
+        .read_with(&vcx, |app, _| app.folders.tabs_underline.drawn_bounds())
+        .expect("underline drawn mid-spring");
+    assert!(
+        mid.origin.x > start.origin.x,
+        "underline indicator should spring toward Unread ({start:?} -> {mid:?})"
+    );
+
+    let drawn = crate::ui::frame_clock::frames_over(&mut vcx, 1);
+    let end = app
+        .read_with(&vcx, |app, _| app.folders.tabs_underline.drawn_bounds())
+        .expect("underline drawn settled");
+    assert!(
+        end.origin.x > mid.origin.x,
+        "underline indicator should continue settling smoothly ({mid:?} -> {end:?})"
+    );
+    assert!(
+        drawn.get("animation layer").copied().unwrap_or(0) > 5,
+        "underline spring should tick on animation layer: {drawn:?}"
+    );
+    assert_eq!(
+        drawn.get("sidebar"),
+        None,
+        "underline spring frames must leave cached Sidebar untouched: {drawn:?}"
+    );
+    assert_eq!(
+        drawn.get("app"),
+        None,
+        "underline spring frames must not re-render QuillApp: {drawn:?}"
+    );
+
+    // Once settled, no idle animation layer ticks continue.
+    let idle = crate::ui::frame_clock::frames_over(&mut vcx, 1);
+    assert_eq!(
+        idle.get("animation layer"),
+        None,
+        "settled underline must stop ticking: {idle:?}"
     );
 }

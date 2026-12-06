@@ -44,6 +44,7 @@ fn a_stale_request_never_shows_over_a_finished_file() {
         id: FileId(61),
         size: 100,
         expected_size: 100,
+        remote_unique_id: String::new(),
         local: LocalFileState::from_parts("/tmp/derived.bin", true, false, true, 100),
     });
     assert_eq!(status(&session, 61), DownloadStatusView::Done);

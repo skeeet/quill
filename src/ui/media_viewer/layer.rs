@@ -292,6 +292,7 @@ impl QuillApp {
         let open_gen = self.viewer.state.opened().get() as usize;
         div()
             .id("media-viewer-overlay")
+            .track_focus(&self.viewer_key_focus(window, cx))
             .occlude()
             .absolute()
             .top_0()

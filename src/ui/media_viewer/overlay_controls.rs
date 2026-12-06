@@ -67,10 +67,19 @@ impl QuillApp {
             )
     }
 
-    /// tdesktop `showSaveMsgToast`: where the saved file went, with a
-    /// link that shows it in the file manager.
-    pub(super) fn viewer_saved_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.viewer.extra.saved_toast.toast().cloned().map(|toast| {
+    /// Show the viewer’s saved-file notification above the media.
+    pub(super) fn viewer_saved_toast(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let focus = self.saved_toast_action(window, cx)?;
+        let toast = self.viewer.extra.saved_toast.toast()?;
+        let text = format!(
+            "{}{}{}",
+            toast.text.before, toast.text.folder, toast.text.after
+        );
+        Some(
             div()
                 .absolute()
                 .top(px(VIEWER_TOP_BAR + 12.))
@@ -81,12 +90,10 @@ impl QuillApp {
                 .child(
                     div()
                         .id("media-viewer-saved-toast")
+                        .test_support()
                         .occlude()
                         .role(Role::Status)
-                        .aria_label(format!(
-                            "{}{}{}",
-                            toast.text.before, toast.text.folder, toast.text.after
-                        ))
+                        .aria_label(text.clone())
                         .max_w(px(520.))
                         .pl_3()
                         .pr_1()
@@ -100,20 +107,23 @@ impl QuillApp {
                         .text_sm()
                         .flex()
                         .items_center()
-                        .child(toast.text.before.clone())
+                        .gap_2()
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.saved_toast_hover(*hovered, cx);
+                        }))
+                        .child(div().min_w_0().child(text))
                         .child(
                             Button::new("media-viewer-saved-folder")
-                                .label(toast.text.folder.clone())
+                                .label(tr(keys::Q_MISC_SHOW_IN_FOLDER))
                                 .link()
                                 .small()
-                                .tooltip(tr(keys::Q_AV_SHOW_IN_FOLDER_2))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reveal_saved_toast_file(cx);
+                                .track_focus(&focus)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.reveal_saved_toast_file(window, cx);
                                 })),
-                        )
-                        .child(toast.text.after.clone()),
+                        ),
                 )
-                .into_any_element()
-        })
+                .into_any_element(),
+        )
     }
 }

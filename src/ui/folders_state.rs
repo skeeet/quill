@@ -34,6 +34,8 @@ pub(crate) struct FolderUi {
     pub(super) tabs_scroll: gpui_kit::ScrollHandle,
     /// What the selected tab was last scrolled into view for.
     pub(super) tabs_revealed: std::cell::Cell<Option<super::folder_tabs_fit::RevealKey>>,
+    /// Classic underline motion drawn on `Sidebar`'s `AnimationLayer`.
+    pub(super) tabs_underline: super::folder_tabs_underline::UnderlineTrack,
 }
 
 impl FolderUi {
@@ -50,6 +52,7 @@ impl FolderUi {
             limit_box: None,
             tabs_scroll: gpui_kit::ScrollHandle::new(),
             tabs_revealed: std::cell::Cell::new(None),
+            tabs_underline: super::folder_tabs_underline::UnderlineTrack::default(),
         }
     }
 }

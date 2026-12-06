@@ -822,6 +822,8 @@ pub fn open_local_file(path: &std::path::Path) -> OsOpen {
 /// is gone is a failure before any helper runs: explorer exits 1 either
 /// way, and xdg-open on a missing folder only says so in its status.
 pub fn reveal_in_file_manager(path: &std::path::Path) -> OsOpen {
+    #[cfg(any(test, feature = "test-support"))]
+    test_launches::note_target(path.as_os_str());
     if let Some(answer) = os_gate("reveal a file in its folder") {
         return answer;
     }

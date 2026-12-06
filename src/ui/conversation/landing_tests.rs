@@ -451,9 +451,9 @@ fn pinned_banner_stays_one_line_and_jumps_clear_of_header(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn classic_wide_chat_uses_one_reading_column_without_losing_anchor(cx: &mut TestAppContext) {
+fn classic_chat_fills_the_available_pane_without_losing_anchor(cx: &mut TestAppContext) {
     use quill::density::Density;
-    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-classic-reading-column");
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-classic-full-pane");
     for density in [Density::Standard, Density::Compact] {
         let (app, mut vcx) = open(cx, 1_080, 1_079);
         app.update_in(&mut vcx, |app, window, cx| {
@@ -462,6 +462,7 @@ fn classic_wide_chat_uses_one_reading_column_without_losing_anchor(cx: &mut Test
                 appearance.density = density;
                 appearance.adaptive_for_wide = false;
             });
+            app.frame.sidebar.pin();
             app.composer.update(cx, |input, cx| input.focus(window, cx));
         });
         frames(&mut vcx);
@@ -481,19 +482,39 @@ fn classic_wide_chat_uses_one_reading_column_without_losing_anchor(cx: &mut Test
         let original = anchor(&vcx);
         assert!(original.is_some());
 
-        for (width, inspector) in [(970., false), (1620., false), (1620., true), (970., false)] {
+        for (width, inspector, sidebar_hidden) in [
+            (970., false, false),
+            (1620., false, false),
+            (1620., false, true),
+            (1620., false, false),
+            (1620., true, false),
+            (970., false, false),
+        ] {
             vcx.simulate_resize(size(px(width), px(700.)));
             frames(&mut vcx);
+            if app.read_with(&vcx, |app, _| app.frame.sidebar.hidden()) != sidebar_hidden {
+                vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+                app.update(&mut vcx, |app, _| {
+                    app.frame.sidebar.advance(
+                        crate::ui::sidebar_reveal::SLIDE_DURATION
+                            + std::time::Duration::from_millis(60),
+                    );
+                });
+                frames(&mut vcx);
+            }
+            assert_eq!(
+                app.read_with(&vcx, |app, _| app.frame.sidebar.hidden()),
+                sidebar_hidden
+            );
             let open = app.read_with(&vcx, |app, _| app.info_panel_open());
             if open != inspector {
                 vcx.update(|window, cx| window.click("chat-info-toggle", cx));
                 frames(&mut vcx);
             }
             let view = viewport(&app, &mut vcx);
-            let expected = view.full.size.width.min(px(760.));
-            assert!(
-                (view.readable.size.width - expected).abs() <= px(1.),
-                "{density:?}, width {width}, inspector {inspector}: {view:?}"
+            assert_eq!(
+                view.readable, view.full,
+                "{density:?}, width {width}, inspector {inspector}, sidebar hidden {sidebar_hidden}"
             );
             let composer = vcx.update(|window, _| window.find("composer-input-row").bounds());
             assert!((composer.left() - view.readable.left() - px(12.)).abs() <= px(1.));
@@ -508,9 +529,7 @@ fn classic_wide_chat_uses_one_reading_column_without_losing_anchor(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn classic_wide_chat_uses_one_reading_column_without_changing_adaptive_or_floating(
-    cx: &mut TestAppContext,
-) {
+fn classic_chat_uses_the_full_pane_and_keeps_the_adaptive_breakpoint(cx: &mut TestAppContext) {
     let _prefs = crate::ui::appearance::own_appearance_prefs("quill-classic-adaptive-column");
     let (app, mut vcx) = open(cx, 1_080, 1_079);
     app.update(&mut vcx, |app, cx| {
@@ -528,8 +547,7 @@ fn classic_wide_chat_uses_one_reading_column_without_changing_adaptive_or_floati
         assert_eq!(app.read_with(&vcx, |app, _| app.chat_wide()), adaptive);
         let view = viewport(&app, &mut vcx);
         assert!((view.full.size.width - px(pane)).abs() <= px(0.5));
-        let expected = if adaptive { pane } else { 760. };
-        assert!((view.readable.size.width - px(expected)).abs() <= px(1.));
+        assert_eq!(view.readable, view.full);
     }
 
     app.update(&mut vcx, |app, cx| {

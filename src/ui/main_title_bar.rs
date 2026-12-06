@@ -20,7 +20,7 @@ use quill::layout_style::Look;
 pub(super) fn main_title_bar(
     mode: PaneMode,
     control: Size,
-    search_fallback: bool,
+    search_trigger: Option<FocusHandle>,
     update: Option<AnyElement>,
     menu_bar: Option<Entity<AppMenuBar>>,
     strip: Look,
@@ -29,6 +29,27 @@ pub(super) fn main_title_bar(
 ) -> impl IntoElement {
     let title = "Quill";
     let show_cycle = mode == PaneMode::Synthetic;
+    let other_actions = (update.is_some() || show_cycle).then(|| {
+        actions.frame(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .children(update)
+                .when(show_cycle, |this| {
+                    this.child(
+                        Button::new("cycle-auth")
+                            .icon(IconName::RotateCcw)
+                            .ghost()
+                            .with_size(control)
+                            .tooltip(tr(keys::Q_MISC_CYCLE_AUTH_STATE))
+                            .accessibility_label(tr(keys::Q_MISC_CYCLE_AUTH_STATE))
+                            .on_click(cx.listener(|this, _, _, cx| this.cycle_auth(cx))),
+                    )
+                }),
+            cx.theme(),
+        )
+    });
     // kit Phase 7: kit `TitleBar` — native-feel chrome (drag, double-click
     // zoom, Linux min/max/close, macOS traffic-light inset) in theme tokens.
     // The caption + action buttons ride as its children.
@@ -52,35 +73,28 @@ pub(super) fn main_title_bar(
                 .gap_2()
                 .items_center()
                 .flex_none()
-                .when(
-                    update.is_some() || (mode == PaneMode::Ready && search_fallback) || show_cycle,
-                    |row| actions.frame(row, cx.theme()),
-                )
-                .children(update)
-                .when(mode == PaneMode::Ready && search_fallback, |this| {
-                    let label = tr(keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES);
-                    this.child(
-                        Button::new("search")
-                            .icon(IconName::Search)
-                            .ghost()
-                            .with_size(control)
-                            .tooltip(label)
-                            .accessibility_label(label)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_search_ui(window, cx);
-                            })),
-                    )
-                })
-                .when(show_cycle, |this| {
-                    this.child(
-                        Button::new("cycle-auth")
-                            .icon(IconName::RotateCcw)
-                            .ghost()
-                            .with_size(control)
-                            .tooltip(tr(keys::Q_MISC_CYCLE_AUTH_STATE))
-                            .accessibility_label(tr(keys::Q_MISC_CYCLE_AUTH_STATE))
-                            .on_click(cx.listener(|this, _, _, cx| this.cycle_auth(cx))),
-                    )
-                }),
+                .map(|row| actions.inset(row))
+                .children(other_actions)
+                .when_some(
+                    search_trigger.filter(|_| mode == PaneMode::Ready),
+                    |this, trigger| {
+                        let label = tr(keys::Q_CHAT_SEARCH_CHATS_AND_MESSAGES);
+                        this.child(
+                            Button::new("search")
+                                .track_focus(&trigger)
+                                .icon(IconName::Search)
+                                .ghost()
+                                .with_size(control)
+                                .map(|button| {
+                                    actions.search_button(button, tr(keys::Q_CHAT_SEARCH))
+                                })
+                                .tooltip(label)
+                                .accessibility_label(label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_search_from_title(window, cx);
+                                })),
+                        )
+                    },
+                ),
         )
 }

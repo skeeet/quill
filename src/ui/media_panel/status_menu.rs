@@ -34,9 +34,10 @@ impl QuillApp {
         if !self.change_emoji_status_for(emoji, 0, cx) {
             return;
         }
-        let link = undo.map_or("", |_| tr(keys::EMOJI_STATUS_UNDO));
-        let text = tr_with(done, &[("link", link)]);
-        let note = StatusNote::info(text.trim_end());
+        // Leave the language pack's inline action empty. The toast renders
+        // its Undo as a separate control.
+        let text = tr_with(done, &[("link", "")]);
+        let note = StatusNote::info(text.trim());
         self.set_note(match undo {
             Some(undo) => note.with_click(NoteClick::UndoEmojiStatus(undo)),
             None => note,

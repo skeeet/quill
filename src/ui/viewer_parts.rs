@@ -324,6 +324,9 @@ pub(super) enum ControlsVisibility {
         flips: u64,
         idle_task: Option<Task<()>>,
     },
+    KeyboardHeld {
+        flips: u64,
+    },
     Hidden {
         flips: u64,
         fade: FadeOut,
@@ -353,7 +356,9 @@ impl ControlsVisibility {
 
     pub(super) fn flips(&self) -> u64 {
         match self {
-            Self::Shown { flips, .. } | Self::Hidden { flips, .. } => *flips,
+            Self::Shown { flips, .. }
+            | Self::KeyboardHeld { flips }
+            | Self::Hidden { flips, .. } => *flips,
         }
     }
 
@@ -385,7 +390,30 @@ impl ControlsVisibility {
                 };
                 true
             }
-            Self::Shown { .. } => false,
+            Self::Shown { .. } | Self::KeyboardHeld { .. } => false,
+        }
+    }
+
+    pub(super) fn keyboard_held(&self) -> bool {
+        matches!(self, Self::KeyboardHeld { .. })
+    }
+
+    pub(super) fn hold_for_keyboard(&mut self) {
+        self.show();
+        *self = Self::KeyboardHeld {
+            flips: self.flips(),
+        };
+    }
+
+    pub(super) fn release_keyboard(&mut self) -> bool {
+        if let Self::KeyboardHeld { flips } = *self {
+            *self = Self::Shown {
+                flips,
+                idle_task: None,
+            };
+            true
+        } else {
+            false
         }
     }
 

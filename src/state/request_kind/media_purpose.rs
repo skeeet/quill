@@ -13,7 +13,8 @@ impl MediaPurpose {
             | Self::GetProfileGifts { .. }
             | Self::GetProfileAudios { .. }
             | Self::IsProfileAudio { .. }
-            | Self::GetMapThumbnailFile => RequestKind::Lookup,
+            | Self::GetMapThumbnailFile
+            | Self::DeleteCachedFile => RequestKind::Lookup,
             Self::CancelDownloadFile
             | Self::ToggleDownloadIsPaused
             | Self::AddProfileAudio { .. }

@@ -271,3 +271,148 @@ fn an_empty_list_draws_no_header(cx: &mut TestAppContext) {
         "no Active calls section without calls"
     );
 }
+
+#[gpui_kit::test]
+fn recent_call_buttons_have_separate_keyboard_actions(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-calls-keyboard");
+    let (app, mut vcx) = new_app(cx);
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| appearance.interface_scale_pct = 200);
+        let session = app.demo_session.as_mut().expect("calls fixture");
+        session.calls.prefs.confirm_before_calling = true;
+        session.open_chat(ChatId(12));
+        app.notify_sidebar(cx);
+    });
+    vcx.update(|window, _| window.set_a11y_forced(true));
+    frames(&mut vcx);
+
+    let conversation = ("call-row", 900u64);
+    let callback = ("call-again", 900u64);
+    let targets = vcx.update(|window, _| (window.find(conversation), window.find(callback)));
+    assert!(targets.0.visible() && targets.1.visible());
+    assert!(targets.0.bounds().right() <= targets.1.bounds().left());
+
+    vcx.update(|window, cx| {
+        let sidebar = app.read(cx).focus_sidebar.clone();
+        window.focus(&sidebar, cx);
+    });
+    let focused = |vcx: &mut VisualTestContext, id| {
+        vcx.update(|window, _| window.find(id).focused() == Some(true))
+    };
+    for _ in 0..32 {
+        if focused(&mut vcx, conversation) {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        frames(&mut vcx);
+    }
+    assert!(focused(&mut vcx, conversation));
+    vcx.simulate_keystrokes("tab");
+    frames(&mut vcx);
+    assert!(focused(&mut vcx, callback));
+    vcx.update(|window, cx| window.press("enter", cx));
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        let session = app.session().expect("calls fixture");
+        assert_eq!(session.open_chat_id(), Some(ChatId(12)));
+        let callback_target = app.recent_call_peer(ChatId(11)).expect("call peer").0;
+        assert_eq!(
+            app.call_boxes.confirm,
+            Some((callback_target, true)),
+            "{}",
+            app.screen.connection.status_note()
+        );
+    });
+
+    vcx.simulate_keystrokes("escape");
+    frames(&mut vcx);
+    vcx.update(|window, cx| {
+        let sidebar = app.read(cx).focus_sidebar.clone();
+        window.focus(&sidebar, cx);
+    });
+    for _ in 0..32 {
+        if focused(&mut vcx, conversation) {
+            break;
+        }
+        vcx.simulate_keystrokes("tab");
+        frames(&mut vcx);
+    }
+    assert!(focused(&mut vcx, conversation));
+    vcx.update(|window, cx| window.press("enter", cx));
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert_eq!(app.open_chat_id(), Some(ChatId(11)));
+        assert_eq!(app.call_boxes.confirm, None);
+    });
+}
+
+#[gpui_kit::test]
+fn calls_show_only_requested_progress_and_keep_duration_visible(cx: &mut TestAppContext) {
+    use quill::ids::RequestId;
+    use quill::lang::{self, PackValue, Snapshot};
+
+    lang::isolate_thread();
+    let mut pack = Snapshot::new("de-calls-fit", "de", false);
+    pack.layer([
+        (
+            "qll_ops_call_outgoing",
+            &PackValue::Ordinary("Ausgehender".into()),
+        ),
+        (
+            "qll_ops_call_video",
+            &PackValue::Ordinary("Videoanruf mit aktiver Kamera".into()),
+        ),
+    ]);
+    lang::install(Some(pack));
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-calls-pagination");
+    let (app, mut vcx) = new_app(cx);
+    app.update(&mut vcx, |app, cx| {
+        app.frame.sidebar_width = px(300.);
+        app.notify_sidebar(cx);
+    });
+    vcx.update(|window, _| window.set_a11y_forced(true));
+    frames(&mut vcx);
+    let (kind, duration, row) = (
+        vcx.debug_bounds("call-kind-900").expect("call kind"),
+        vcx.debug_bounds("call-duration-900")
+            .expect("call duration"),
+        vcx.update(|window, _| window.find(("call-row", 900u64))),
+    );
+    assert!(kind.right() <= duration.left() && kind.size.width > px(0.));
+    assert!(kind.size.height > px(20.), "long status wraps");
+    assert!(duration.right() <= row.bounds().right());
+    assert!(
+        row.label().is_some_and(|text| text.contains("1:00")
+            && text.contains("Ausgehender Videoanruf mit aktiver Kamera"))
+    );
+    let spinner =
+        |vcx: &mut VisualTestContext| vcx.debug_bounds("calls-next-page-progress").is_some();
+    assert!(!spinner(&mut vcx));
+    app.update(&mut vcx, |app, cx| {
+        app.demo_session
+            .as_mut()
+            .expect("calls fixture")
+            .calls
+            .recent_calls
+            .page_sent(RequestId(700));
+        app.notify_sidebar(cx);
+    });
+    frames(&mut vcx);
+    assert!(spinner(&mut vcx));
+    app.update(&mut vcx, |app, cx| {
+        assert!(
+            app.demo_session
+                .as_mut()
+                .expect("calls fixture")
+                .calls
+                .recent_calls
+                .page_failed(RequestId(700))
+        );
+        app.notify_sidebar(cx);
+    });
+    frames(&mut vcx);
+    assert!(!spinner(&mut vcx));
+    assert!(vcx.update(|window, _| window.try_find("calls-retry-more").is_some()));
+    assert_eq!(vcx.debug_bounds("call-duration-900"), Some(duration));
+    lang::install(None);
+}

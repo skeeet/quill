@@ -338,7 +338,10 @@ fn arrows_in_the_search_field_walk_the_results_and_enter_opens_one(cx: &mut Test
     assert_eq!(search_highlight(&app, vcx), order.get(1).copied());
     press(vcx, "up");
     assert_eq!(search_highlight(&app, vcx), order.first().copied());
-    let target = match order.first().copied().expect("a result") {
+    press(vcx, "down");
+    let second = order.get(1).copied().expect("second result");
+    assert_eq!(search_highlight(&app, vcx), Some(second));
+    let target = match second {
         SearchRow::Chat(id)
         | SearchRow::PublicChat(id)
         | SearchRow::Message(id, _)
@@ -347,6 +350,123 @@ fn arrows_in_the_search_field_walk_the_results_and_enter_opens_one(cx: &mut Test
     press(vcx, "enter");
     assert_eq!(open_chat(&app, vcx), Some(target));
     assert!(!app.update(vcx, |app, _| app.search_is_open()));
+}
+
+#[gpui_kit::test]
+fn enter_in_channel_search_uses_the_first_visible_result(cx: &mut TestAppContext) {
+    use quill::search_tabs::SearchTab;
+
+    let private = ChatId(12);
+    let channel = ChatId(13);
+    for (known, public, expected) in [
+        (
+            vec![private, channel],
+            Vec::new(),
+            Some(SearchRow::Chat(channel)),
+        ),
+        (
+            vec![private],
+            vec![channel],
+            Some(SearchRow::PublicChat(channel)),
+        ),
+        (vec![private], Vec::new(), None),
+    ] {
+        let (app, mut vcx) = open(cx, "ready-chats", 800.);
+        let initial = open_chat(&app, &mut vcx);
+        assert_ne!(initial, Some(private));
+        assert_ne!(initial, Some(channel));
+        app.update_in(&mut vcx, |app, window, cx| app.open_search_ui(window, cx));
+        frames(&mut vcx);
+        vcx.simulate_input("Demo");
+        frames(&mut vcx);
+        vcx.update(|window, cx| window.click(("search-tab", SearchTab::Channels as u64), cx));
+        app.update_in(&mut vcx, |app, window, cx| {
+            let session = app.demo_session.as_mut().expect("seeded session");
+            let search = &mut session.search.search;
+            assert_eq!(SearchTab::of(&search.filters), SearchTab::Channels);
+            search.accept_chats(known, false);
+            search.accept_public_chats(public, false);
+            app.search_ui
+                .input
+                .update(cx, |input, cx| input.focus(window, cx));
+            app.notify_sidebar(cx);
+            cx.notify();
+        });
+        frames(&mut vcx);
+        assert_eq!(search_highlight(&app, &mut vcx), None);
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.chat_list.keys.search_rows()),
+            expected.into_iter().collect::<Vec<_>>()
+        );
+        press(&mut vcx, "enter");
+        assert_eq!(
+            open_chat(&app, &mut vcx),
+            if expected.is_some() {
+                Some(channel)
+            } else {
+                initial
+            },
+            "{expected:?}"
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.search_is_open()),
+            expected.is_none()
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn enter_cannot_open_results_from_before_a_category_or_query_change(cx: &mut TestAppContext) {
+    for new_query in [None, Some("nothing matches this")] {
+        let (app, mut vcx) = open(cx, "ready-chats", 800.);
+        app.update_in(&mut vcx, |app, window, cx| app.open_search_ui(window, cx));
+        frames(&mut vcx);
+        vcx.simulate_input("Demo chat B");
+        frames(&mut vcx);
+        press(&mut vcx, "down");
+        assert_eq!(
+            search_highlight(&app, &mut vcx),
+            Some(SearchRow::Chat(ChatId(12)))
+        );
+        let initial = open_chat(&app, &mut vcx);
+        assert_ne!(initial, Some(ChatId(12)));
+
+        // Keep both actions in one update so no new results can be drawn between them.
+        app.update_in(&mut vcx, |app, window, cx| {
+            if let Some(query) = new_query {
+                app.sync_search_query(query, cx);
+            } else {
+                app.pick_search_tab(quill::search_tabs::SearchTab::Channels, cx);
+            }
+            app.activate_first_search_result(window, cx);
+        });
+        assert_eq!(open_chat(&app, &mut vcx), initial);
+        assert!(app.read_with(&vcx, |app, _| app.search_is_open()));
+    }
+}
+
+#[gpui_kit::test]
+fn enter_opens_a_joined_channel_when_browsing_with_no_query(cx: &mut TestAppContext) {
+    let (app, mut vcx) = open(cx, "ready-chats", 800.);
+    let channel = ChatId(13);
+    assert_ne!(open_chat(&app, &mut vcx), Some(channel));
+    app.update_in(&mut vcx, |app, window, cx| app.open_search_ui(window, cx));
+    frames(&mut vcx);
+    vcx.update(|window, cx| {
+        window.click(
+            ("search-tab", quill::search_tabs::SearchTab::Channels as u64),
+            cx,
+        );
+    });
+    frames(&mut vcx);
+    vcx.update(|window, cx| window.click("sidebar-search-field", cx));
+    frames(&mut vcx);
+    assert_eq!(
+        app.read_with(&vcx, |app, _| app.chat_list.keys.search_rows()),
+        [SearchRow::Chat(channel)]
+    );
+    press(&mut vcx, "enter");
+    assert_eq!(open_chat(&app, &mut vcx), Some(channel));
 }
 
 fn open_folder_navigation(cx: &mut TestAppContext) -> (Entity<QuillApp>, VisualTestContext) {
@@ -787,20 +907,31 @@ fn global_search_fallback_preserves_chat_in_drawer_and_single_column(cx: &mut Te
     use quill::layout_style::LayoutStyle;
 
     let _prefs = crate::ui::appearance::own_appearance_prefs("quill-global-search-width");
-    for (layout, width) in [(LayoutStyle::Classic, 500.), (LayoutStyle::Floating, 785.)] {
+    for (layout, density, width) in [
+        (LayoutStyle::Classic, Density::Compact, 500.),
+        (LayoutStyle::Floating, Density::Standard, 785.),
+        (LayoutStyle::Floating, Density::Compact, 785.),
+    ] {
         let (app, mut vcx) = open(cx, "ready-chats", 680.);
         app.update(&mut vcx, |app, cx| {
             app.set_appearance(cx, |settings| {
                 settings.layout = layout;
-                settings.density = Density::Compact;
+                settings.density = density;
             });
         });
+        vcx.update(|window, _| window.set_a11y_forced(true));
         vcx.simulate_resize(size(px(width), px(680.)));
         frames(&mut vcx);
         let initial = open_chat(&app, &mut vcx);
         assert!(initial.is_some());
         let stored_hidden = app.read_with(&vcx, |app, _| app.frame.sidebar.hidden());
-        vcx.update(|window, cx| window.click("search", cx));
+        vcx.update(|window, cx| {
+            let search = window.find("search");
+            assert_eq!(search.label(), Some("Search chats and messages"));
+            let size = search.bounds().size;
+            assert_eq!(size.width > size.height, layout == LayoutStyle::Floating);
+            window.click("search", cx);
+        });
         frames(&mut vcx);
         assert!(
             vcx.update(|window, _| window.find("sidebar-search-field").visible()),
@@ -815,5 +946,50 @@ fn global_search_fallback_preserves_chat_in_drawer_and_single_column(cx: &mut Te
             app.read_with(&vcx, |app, _| app.frame.sidebar.hidden()),
             stored_hidden
         );
+    }
+}
+
+#[gpui_kit::test]
+fn fallback_archive_names_the_exact_unread_total_in_both_themes(cx: &mut TestAppContext) {
+    use quill::app_theme::{BuiltinTheme, ThemeId};
+    use quill::folder_icons::FolderTabsView;
+    use quill::lang::{keys, trn_decimal};
+    use quill::state::UnreadPair;
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-archive-exact-total");
+    let (app, mut vcx) = open_folder_navigation(cx);
+    vcx.update(|window, _| window.set_a11y_forced(true));
+    app.update(&mut vcx, |app, cx| {
+        app.frame.sidebar.pin();
+        app.set_appearance(cx, |appearance| {
+            appearance.layout = quill::layout_style::LayoutStyle::Classic;
+            appearance.folder_tabs_view = FolderTabsView::Top;
+            appearance.archive_in_main_menu = false;
+        });
+        let session = app.demo_session.as_mut().expect("archive fixture");
+        session.chat_list.unread_totals.archive.chats = Some(UnreadPair {
+            all: 31_234,
+            unmuted: 0,
+        });
+        app.notify_sidebar(cx);
+    });
+    let exact = trn_decimal(keys::Q_CHATLIST_UNREAD_CHATS_2, 31_234);
+    for (theme, night) in [(BuiltinTheme::Day, false), (BuiltinTheme::Night, true)] {
+        for (id, collapsed) in [("archive-row", false), ("archive-bar", true)] {
+            app.update(&mut vcx, |app, cx| {
+                app.choose_app_theme(ThemeId::Builtin(theme), night, cx);
+                app.set_appearance(cx, |appearance| appearance.archive_collapsed = collapsed);
+                app.notify_sidebar(cx);
+            });
+            frames(&mut vcx);
+            assert!(
+                vcx.update(|window, _| {
+                    window.try_find(id).is_some_and(|row| {
+                        row.visible() && row.description() == Some(exact.as_str())
+                    })
+                }),
+                "{theme:?}: {id}"
+            );
+        }
     }
 }

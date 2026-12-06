@@ -423,8 +423,8 @@ fn a_switch_settles_the_side_column_instead_of_sliding_the_old_panel_out(cx: &mu
 #[gpui_kit::test]
 fn closing_a_chat_window_drops_its_toast_entry(cx: &mut TestAppContext) {
     let (app, mut vcx) = new_app(cx, "ready-chats");
-    app.update(&mut vcx, |app, cx| {
-        app.status_toast_in(Some(CHAT), cx);
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.status_toast_in(Some(CHAT), window, cx);
         assert!(
             app.frame
                 .surfaces

@@ -8,9 +8,11 @@
 #![deny(clippy::indexing_slicing)]
 
 use gpui_kit::component::*;
-use gpui_kit::{Point, ScrollHandle, px};
-use quill::state::{SharedMediaTab, SharedMediaTabState};
+use gpui_kit::{Pixels, Point, ScrollHandle, point, px};
+use quill::ids::MessageId;
+use quill::state::{GridLayout, GridRow, SharedMediaItem, SharedMediaTab, SharedMediaTabState};
 use std::cell::Cell;
+use std::rc::Rc;
 
 /// What identifies the list a tab shows: its chat, the date it was
 /// reloaded from and the search it answers. Not its items: a deleted or a
@@ -44,6 +46,64 @@ impl PageKey {
 struct GridTab {
     scroll: VirtualListScrollHandle,
     page: Cell<Option<PageKey>>,
+    width: Rc<Cell<Pixels>>,
+    geometry: Cell<Option<GridGeometry>>,
+}
+
+struct GridGeometry {
+    layout: GridLayout,
+    rows: Vec<(Pixels, MessageId)>,
+}
+
+impl GridGeometry {
+    fn new(layout: GridLayout, rows: &[GridRow], items: &[SharedMediaItem]) -> Self {
+        let mut top = px(0.);
+        let anchors = rows
+            .iter()
+            .filter_map(|row| {
+                let y = top;
+                top += px(row.height(&layout));
+                match row {
+                    GridRow::Tiles { start, .. } => {
+                        items.get(*start).map(|item| (y, item.message_id))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        Self {
+            layout,
+            rows: anchors,
+        }
+    }
+
+    fn reflow_offset(
+        &self,
+        scroll_top: Pixels,
+        layout: GridLayout,
+        rows: &[GridRow],
+        items: &[SharedMediaItem],
+    ) -> Option<Pixels> {
+        if scroll_top <= px(0.) || self.layout == layout {
+            return None;
+        }
+        let (old_top, anchor) = self
+            .rows
+            .iter()
+            .find(|(y, _)| *y + px(self.layout.row_height()) > scroll_top)?;
+        let index = items.iter().position(|item| item.message_id == *anchor)?;
+        let mut y = px(0.);
+        for row in rows {
+            if let GridRow::Tiles { start, end } = *row
+                && (start..end).contains(&index)
+            {
+                let inset = (scroll_top - *old_top).clamp(px(0.), px(layout.row_height() - 1.));
+                return Some(-(y + inset));
+            }
+            y += px(row.height(&layout));
+        }
+        None
+    }
 }
 
 /// A month-sectioned list tab's place (files, links, voice, music): its
@@ -77,6 +137,8 @@ impl SharedMediaGridUi {
             grid: std::array::from_fn(|_| GridTab {
                 scroll: VirtualListScrollHandle::new(),
                 page: Cell::new(None),
+                width: Rc::new(Cell::new(px(super::shell_layout::SHARED_MEDIA_PANEL_WIDTH))),
+                geometry: Cell::new(None),
             }),
             list: std::array::from_fn(|_| ListTab {
                 scroll: ScrollHandle::new(),
@@ -91,17 +153,31 @@ impl SharedMediaGridUi {
         Some(self.list.get(tab.index())?.for_page(key))
     }
 
-    /// The handle of `tab` for the page `key`, back at the top when the tab
-    /// last drew another page.
+    pub(super) fn width(&self, tab: SharedMediaTab) -> Option<Rc<Cell<Pixels>>> {
+        self.grid.get(tab.index()).map(|tab| Rc::clone(&tab.width))
+    }
+
+    /// Preserve the leading visible photo when a different column count
+    /// or tile size changes the position of its row.
     pub(super) fn scroll(
         &self,
         tab: SharedMediaTab,
         key: PageKey,
+        layout: GridLayout,
+        rows: &[GridRow],
+        items: &[SharedMediaItem],
     ) -> Option<&VirtualListScrollHandle> {
         let tab = self.grid.get(tab.index())?;
-        if tab.page.get() != Some(key) {
-            tab.scroll.set_offset(Point::new(px(0.), px(0.)));
-            tab.page.set(Some(key));
+        let offset = tab.scroll.offset();
+        let previous = tab
+            .geometry
+            .replace(Some(GridGeometry::new(layout, rows, items)));
+        if tab.page.replace(Some(key)) != Some(key) {
+            tab.scroll.set_offset(point(px(0.), px(0.)));
+        } else if let Some(y) =
+            previous.and_then(|old| old.reflow_offset(-offset.y, layout, rows, items))
+        {
+            tab.scroll.set_offset(point(offset.x, y));
         }
         Some(&tab.scroll)
     }

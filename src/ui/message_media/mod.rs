@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::ids::{ChatId, FileId, MessageId};
 use quill::local_path::sandboxed_display_path;
-use quill::media_viewer::MediaViewerItem;
+use quill::media_viewer::{MediaViewerItem, MediaViewerKind};
 use quill::state::Session;
 use quill::story_viewer::StoryViewerItem;
 use quill::telegram::envelope::{ParsedFile, SpeechRecognition};
@@ -99,7 +99,8 @@ pub(super) fn photo_display_path(
 
 /// Phase 4.5: resolve the current viewer item's visual — first local
 /// display candidate inside the media allowlist roots, same sandbox rule as
-/// history rows (`sandboxed_display_path`).
+/// history rows (`sandboxed_display_path`), or a saved copy Quill itself
+/// wrote to the user's download folder for `ImageFile`.
 pub(super) fn viewer_display_path(
     item: &MediaViewerItem,
     files: &quill::state::FileMap,
@@ -111,6 +112,42 @@ pub(super) fn viewer_display_path(
             .and_then(|file| file.usable_path())
             .and_then(|path| sandboxed_display_path(path, roots))
     })
+}
+
+pub(super) fn viewer_display_path_or_saved(
+    item: &MediaViewerItem,
+    files: &quill::state::FileMap,
+    saves: Option<&quill::state::FolderSaves>,
+    roots: &[PathBuf],
+) -> Option<PathBuf> {
+    if item.kind == MediaViewerKind::ImageFile
+        && let Some(saves) = saves
+    {
+        for id in item
+            .display_file_ids
+            .iter()
+            .chain(std::iter::once(&item.download_file_id))
+        {
+            let remote = files.get(&id.0).map(|f| f.remote_unique_id.as_str());
+            if let Some(copy) = saves.copy_for(id.0, remote) {
+                return Some(copy.to_path_buf());
+            }
+        }
+    }
+    viewer_display_path(item, files, roots)
+}
+
+pub(super) fn file_is_ready(
+    file_id: FileId,
+    files: &quill::state::FileMap,
+    saves: Option<&quill::state::FolderSaves>,
+) -> bool {
+    let file = files.get(&file_id.0);
+    if file.and_then(|f| f.usable_path()).is_some() {
+        return true;
+    }
+    let remote = file.map(|f| f.remote_unique_id.as_str());
+    saves.is_some_and(|s| s.copy_for(file_id.0, remote).is_some())
 }
 
 pub(super) fn story_viewer_display_path(

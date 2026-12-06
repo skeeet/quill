@@ -1,13 +1,12 @@
 //! Release checks run off the UI thread. One button carries the update
 //! through its steps (`UpdateControl`): Check for updates, Update Quill,
 //! the download, Restart to update. It sits in Settings and, while there is
-//! an update to act on, in the title bar beside search (`update_pill`). Quill checks at launch and every few hours, and downloads a
-//! new release without a click; a downloaded update also installs the next
-//! time Quill starts (`update_install::apply_on_start`). Quill never
-//! restarts itself.
+//! an update to act on, in the title bar beside search (`update_pill`).
+//! Only with automatic updates enabled does Quill check periodically,
+//! download new releases, and apply a staged update at the next launch.
 #![deny(clippy::indexing_slicing)]
 use super::QuillApp;
-use crate::ui::settings_window::rows::{group, icon_row};
+use crate::ui::settings_window::rows::{group, icon_row, switch_row};
 use crate::ui::status_note::StatusNote;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::*;
@@ -28,6 +27,32 @@ const RESTART_GIVE_UP: Duration = Duration::from_secs(30);
 const RECHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
 impl QuillApp {
+    fn toggle_automatic_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if quill::fast_buttons::persistence_enabled()
+            && let Err(error) = quill::settings::set_automatic_updates(enabled)
+        {
+            log::warn!("could not save automatic updates: {error}");
+            self.set_note(StatusNote::error(tr(
+                keys::Q_OPS_COULD_NOT_SAVE_AUTOMATIC_UPDATES,
+            )));
+            cx.notify();
+            return;
+        }
+        self.preferences.automatic_updates = enabled;
+        if enabled {
+            self.recheck_for_updates(cx);
+            self.auto_download_update(cx);
+            self.arm_update_recheck(cx);
+        } else {
+            self.preferences.update_recheck = None;
+            if matches!(self.preferences.update_state, UpdateState::Checking(_)) {
+                self.preferences.update_state = UpdateState::Idle;
+            }
+            self.hold_update_download();
+        }
+        cx.notify();
+    }
+
     /// "Updated to Quill X" stays until the user has seen the changelog
     /// (`acknowledge_changelog`): a check would replace it without that, and
     /// the banner would come back at the next launch. So no check, from the
@@ -79,6 +104,9 @@ impl QuillApp {
     /// latest, the found update's own start downloads it again
     /// (`auto_download_update`).
     pub(super) fn recheck_for_updates(&mut self, cx: &mut Context<Self>) {
+        if !self.preferences.automatic_updates {
+            return;
+        }
         match &self.preferences.update_state {
             UpdateState::Idle
             | UpdateState::UpToDate
@@ -97,6 +125,9 @@ impl QuillApp {
     /// session opens on "Updated to Quill X"; a check only starts when
     /// nothing is in flight (`check_for_updates`).
     pub(super) fn start_update_checks(&mut self, cx: &mut Context<Self>) {
+        if !self.preferences.automatic_updates {
+            return;
+        }
         if self.preferences.update_state == UpdateState::Idle {
             self.check_for_updates(cx);
         }
@@ -128,7 +159,7 @@ impl QuillApp {
     /// Starts the found release's download, unless the disk bar says
     /// automatic downloads wait: then the disk's return to healthy starts it.
     pub(super) fn auto_download_update(&mut self, cx: &mut Context<Self>) {
-        if self.disk.holds_auto_downloads() {
+        if !self.preferences.automatic_updates || self.disk.holds_auto_downloads() {
             return;
         }
         if let Some(release) = UpdateControl::auto_download(
@@ -345,6 +376,20 @@ impl QuillApp {
                     .font_semibold()
                     .child(tr(keys::Q_OPS_QUILL_UPDATES)),
             )
+            .child(self.setting_spot(
+                &["system.automatic_updates"],
+                switch_row(
+                    "quill-automatic-updates",
+                    tr(keys::Q_OPS_AUTOMATIC_UPDATES),
+                    Some(tr(keys::Q_OPS_AUTOMATIC_UPDATES_DESCRIPTION)),
+                    self.preferences.automatic_updates,
+                    cx.listener(|this, enabled: &bool, _, cx| {
+                        this.toggle_automatic_updates(*enabled, cx);
+                    }),
+                    cx,
+                ),
+                cx,
+            ))
             .child(
                 div()
                     .id("quill-update-status")

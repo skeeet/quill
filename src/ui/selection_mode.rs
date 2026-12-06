@@ -248,18 +248,20 @@ impl QuillApp {
     pub(super) fn with_selection_bar(
         &self,
         chat_id: ChatId,
-        header: impl IntoElement,
+        header: impl IntoElement + Styled,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (_, slide) = self.selection_motion(chat_id, cx);
-        if slide <= 0. {
+        if !self.selection_visible_in(chat_id) {
             return header.into_any_element();
         }
         let bar = self.selection_bar(chat_id, slide, cx);
         div()
             .relative()
             .overflow_hidden()
-            .child(header)
+            // Keep the measured header height, excluding its covered controls
+            // from paint and keyboard traversal.
+            .child(header.invisible())
             .child(bar)
             .into_any_element()
     }

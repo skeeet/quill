@@ -69,6 +69,10 @@ pub struct TabBar {
     glass_selection: bool,
     /// QUILL: the bar's own corner radius, in place of the theme's.
     bar_radius: Option<Pixels>,
+    /// QUILL: suppress the internal spring indicator so an external layer paints it.
+    external_indicator: bool,
+    /// QUILL: reports the selected tab's prepainted window bounds.
+    on_selected_bounds: Option<Rc<dyn Fn(usize, Bounds<Pixels>, &mut Window, &mut App)>>,
 }
 
 impl TabBar {
@@ -88,6 +92,8 @@ impl TabBar {
             last_empty_space: div().w_3().into_any_element(),
             glass_selection: false,
             bar_radius: None,
+            external_indicator: false,
+            on_selected_bounds: None,
             selected_index: None,
             on_click: None,
             context_menu: None,
@@ -131,6 +137,22 @@ impl TabBar {
     /// its selected pill follows, concentric with it.
     pub fn bar_radius(mut self, radius: Pixels) -> Self {
         self.bar_radius = Some(radius);
+        self
+    }
+
+    /// QUILL: let an external animation layer draw the sliding indicator
+    /// instead of driving a spring on the enclosing view.
+    pub fn external_indicator(mut self, external: bool) -> Self {
+        self.external_indicator = external;
+        self
+    }
+
+    /// QUILL: receive the selected tab's prepainted window bounds.
+    pub fn on_selected_bounds(
+        mut self,
+        f: impl Fn(usize, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_selected_bounds = Some(Rc::new(f));
         self
     }
 
@@ -426,11 +448,14 @@ impl TabBar {
         }
 
         if let Some(to_b) = bounds.tabs.get(selected_ix) {
+            const BOUNDS_EPSILON: Pixels = px(0.5);
             let left = to_b.origin.x - first_tab_origin;
             let width = to_b.size.width;
             let (to_left, to_width, epoch, jumps) = *anim_params.read(cx);
 
-            if left != to_left || width != to_width {
+            if (left - to_left).abs() > BOUNDS_EPSILON
+                || (width - to_width).abs() > BOUNDS_EPSILON
+            {
                 // Quill: the selection did not change, only the tab's bounds
                 // did, so move the indicator without a spring (tdesktop
                 // animates only on selection change). The first measurement
@@ -570,10 +595,16 @@ impl RenderOnce for TabBar {
                 cx,
             )
             .is_some();
-        let indicator = self.render_indicator(&bounds_rc, window, cx);
+        let external_indicator = self.external_indicator;
+        let on_selected_bounds = self.on_selected_bounds.clone();
+        let indicator = if external_indicator {
+            None
+        } else {
+            self.render_indicator(&bounds_rc, window, cx)
+        };
         let indicator_epoch = indicator.as_ref().map(|(_, epoch)| *epoch).unwrap_or(0);
         let mut indicator_element = indicator.map(|(el, _)| el);
-        let indicator_ready = indicator_element.is_some();
+        let indicator_ready = external_indicator || indicator_element.is_some();
 
         let view = window.current_view();
         let mut item_metas: Vec<(
@@ -671,6 +702,7 @@ impl RenderOnce for TabBar {
             rendered_tabs.push(if let Some(ref rc) = bounds_rc {
                 let rc = rc.clone();
                 let selected = selected_index == Some(ix);
+                let on_selected_bounds = on_selected_bounds.clone();
                 // `tabs-inner` is tracked by `ScrollHandle`, which indexes its
                 // direct children. Keep the indicator inside the first tab so
                 // only logical tabs occupy those indices.
@@ -682,7 +714,10 @@ impl RenderOnce for TabBar {
                         this
                     })
                     .when(push_end, |this| this.ml_auto())
-                    .on_prepaint(move |bounds, window, _| {
+                    .on_prepaint(move |bounds, window, cx| {
+                        if selected && let Some(cb) = &on_selected_bounds {
+                            cb(ix, bounds, window, cx);
+                        }
                         let mut measured = rc.borrow_mut();
                         if let Some(slot) = measured.tabs.get_mut(ix) {
                             *slot = bounds;
@@ -694,12 +729,18 @@ impl RenderOnce for TabBar {
                         // bar's first frame above all), render the view again
                         // on the next frame. Not while the bar has no width:
                         // render leaves the indicator where it was then.
-                        if selected && measured.container.size.width > px(0.) {
+                        if selected
+                            && !external_indicator
+                            && measured.container.size.width > px(0.)
+                        {
+                            const BOUNDS_EPSILON: Pixels = px(0.5);
                             let first = measured
                                 .tabs
                                 .first()
                                 .map_or(bounds.origin.x, |tab| tab.origin.x);
-                            if (bounds.origin.x - first, bounds.size.width) != measured.placed {
+                            let delta_x = (bounds.origin.x - first - measured.placed.0).abs();
+                            let delta_w = (bounds.size.width - measured.placed.1).abs();
+                            if delta_x > BOUNDS_EPSILON || delta_w > BOUNDS_EPSILON {
                                 window.on_next_frame(move |_, cx| cx.notify(view));
                             }
                         }

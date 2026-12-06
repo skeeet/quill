@@ -416,3 +416,76 @@ fn an_edit_of_a_message_that_is_not_loaded_does_not_begin(cx: &mut TestAppContex
         "the refusal says so (tdesktop lng_edit_error)"
     );
 }
+
+#[gpui_kit::test]
+fn message_selection_owns_the_toolbar_and_cancel_returns_to_history(cx: &mut TestAppContext) {
+    use quill::density::Density;
+    use quill::layout_style::LayoutStyle;
+    use quill::telegram::envelope::ChatKind;
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-selection-toolbar-focus");
+    for (layout, density, read_only) in [
+        (LayoutStyle::Classic, Density::Standard, false),
+        (LayoutStyle::Classic, Density::Compact, true),
+        (LayoutStyle::Floating, Density::Standard, true),
+        (LayoutStyle::Floating, Density::Compact, false),
+    ] {
+        let (app, mut vcx) = new_app(cx, "ready-chats");
+        app.update_in(&mut vcx, |app, window, cx| {
+            app.set_appearance(cx, |appearance| {
+                appearance.layout = layout;
+                appearance.density = density;
+            });
+            if read_only {
+                let session = app.demo_session.as_mut().expect("local workspace");
+                session.chats.get_mut(&CHAT.0).expect("demo chat").kind = ChatKind::Supergroup {
+                    supergroup_id: CHAT.0,
+                    is_channel: true,
+                };
+            }
+            window.focus(&app.message_ui.history_focus, cx);
+            cx.notify();
+        });
+        frames(&mut vcx);
+        let header = vcx
+            .debug_bounds("conversation-header")
+            .expect("ordinary header");
+        assert!(vcx.update(|window, _| window.find("chat-find").visible()));
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.composer_available(app.pane_mode())),
+            !read_only
+        );
+
+        app.update(&mut vcx, |app, cx| {
+            app.toggle_forward_select(CHAT, REPLIED, false, cx)
+        });
+        frames(&mut vcx);
+        assert_eq!(vcx.debug_bounds("conversation-header"), Some(header));
+        assert!(vcx.update(|window, _| {
+            window
+                .try_find("chat-find")
+                .is_none_or(|element| !element.visible())
+                && window.find("selection-count").visible()
+        }));
+        let mut reached_cancel = false;
+        for _ in 0..42 {
+            vcx.update(|window, cx| window.press("tab", cx));
+            frames(&mut vcx);
+            if vcx.update(|window, _| window.find("selection-cancel").focused() == Some(true)) {
+                reached_cancel = true;
+                break;
+            }
+        }
+        assert!(
+            reached_cancel,
+            "{layout:?} {density:?}: Cancel takes keyboard focus"
+        );
+        vcx.update(|window, cx| window.press(if read_only { "escape" } else { "enter" }, cx));
+        frames(&mut vcx);
+        assert!(vcx.update(|window, cx| {
+            app.read(cx).message_ui.history_focus.is_focused(window)
+                && window.find("chat-find").visible()
+        }));
+        assert!(!app.read_with(&vcx, |app, _| app.selecting_in(CHAT)));
+    }
+}

@@ -485,7 +485,7 @@ impl Session {
                             && self.chats_state.background_search.waits_for(Some(id))
                         {
                             self.chats_state.background_search =
-                                BackgroundSearch::Found(id, background);
+                                BackgroundSearch::Found(id, Box::new(background));
                         }
                     }
                     _ => {}

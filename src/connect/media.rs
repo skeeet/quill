@@ -6,8 +6,8 @@ use crate::state::{DownloadOrigin, RequestPurpose};
 use crate::story_preload::PreloadRequest;
 use crate::telegram::requests::{
     add_file_to_downloads as add_file_to_downloads_request,
-    cancel_download_file as cancel_download_file_request, download_file as download_file_request,
-    download_file_range as download_file_range_request,
+    cancel_download_file as cancel_download_file_request, delete_file as delete_file_request,
+    download_file as download_file_request, download_file_range as download_file_range_request,
     remove_file_from_downloads as remove_file_from_downloads_request,
     toggle_download_is_paused as toggle_download_is_paused_request,
 };
@@ -612,6 +612,37 @@ impl<S: JsonSender> ConnectDriver<S> {
                 self.session.abort_download(file_id);
                 Ok(true)
             }
+            Err(err) => {
+                self.session.requests.take(extra);
+                Err(err)
+            }
+        }
+    }
+
+    /// Account data root (`<app_root>/accounts/<key>`).
+    pub fn account_root(&self) -> &std::path::Path {
+        &self.paths.root
+    }
+
+    /// Delete TDLib's cached copy of `file_id` once a saved copy exists in
+    /// the user's download folder (`deleteFile`), avoiding two copies on
+    /// disk.
+    pub fn delete_cached_file(
+        &mut self,
+        file_id: FileId,
+    ) -> Result<Option<RequestId>, ConnectSendError> {
+        if file_id.0 == 0 {
+            return Ok(None);
+        }
+        if !self.chats_path_active() {
+            return Err(ConnectSendError::InvalidRequest);
+        }
+        let extra = self.session.request(
+            RequestPurpose::Media(crate::state::MediaPurpose::DeleteCachedFile),
+            None,
+        );
+        match self.sender.send_json(&delete_file_request(extra, file_id)) {
+            Ok(()) => Ok(Some(extra)),
             Err(err) => {
                 self.session.requests.take(extra);
                 Err(err)

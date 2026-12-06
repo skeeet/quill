@@ -126,7 +126,7 @@ impl QuillApp {
     /// MED3: open a fully-downloaded file with the system viewer
     /// (`platform::open_local_file` — `xdg-open` / `open`).
     pub(super) fn open_downloaded_file(&mut self, file_id: FileId, cx: &mut Context<Self>) {
-        let path = self.document_local_path(file_id);
+        let path = self.document_local_path_or_prune(file_id, cx);
         match path {
             // B13: tdesktop asks before running executables, unknown types
             // and files that may reveal the IP address.
@@ -141,7 +141,7 @@ impl QuillApp {
     /// MED3: reveal a downloaded file in the file manager
     /// (`platform::reveal_in_file_manager`).
     pub(super) fn reveal_downloaded_file(&mut self, file_id: FileId, cx: &mut Context<Self>) {
-        let path = self.document_local_path(file_id);
+        let path = self.document_local_path_or_prune(file_id, cx);
         let failure = tr(keys::Q_OPS_COULD_NOT_REVEAL_THE_FILE);
         match path {
             Some(path) => self.reveal_in_folder_or(&path, failure, cx),
@@ -283,6 +283,7 @@ impl QuillApp {
                     .child(div().font_semibold().child(tr(keys::ALL_DOWNLOADS)))
                     .child(
                         Button::new("downloads-panel-close")
+                            .track_focus(&self.frame.panel_overlay.downloads_close)
                             .accessibility_label(tr(keys::Q_OPS_CLOSE_DOWNLOADS))
                             .icon(IconName::X)
                             .ghost()
@@ -360,7 +361,7 @@ impl QuillApp {
         let mut recent: Vec<i32> = session
             .media
             .downloads
-            .recent(&session.media.files)
+            .recent_with_saves(&session.media.files, &session.media.folder_saves)
             .collect();
         recent.retain(keep);
         let muted = cx.theme().muted_foreground;

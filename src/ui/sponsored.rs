@@ -239,6 +239,7 @@ pub(super) fn sponsored_message_row(
             false,
             files,
             downloading,
+            None,
             media_roots,
             // Sponsored rows don't expose the list-API pause toggle (the
             // manager panel does); `None` hides it.

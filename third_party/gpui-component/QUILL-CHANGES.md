@@ -25,9 +25,14 @@ the spring and kept the window redrawing every frame. The animation parameters
 now carry a jump counter that is part of the spring key. A change of the
 selected tab keeps the key and springs as before; a bounds-only change
 (selection unchanged) bumps the counter, and a fresh spring adopts its first
-value immediately, so the indicator jumps. The indicator carries a
-`tab-indicator` debug selector under `test` / `test-support`. Background:
-`docs/decisions/folder-tabs-no-badge-spring.md`.
+value immediately, so the indicator jumps. Subpixel bounds jitter within
+0.5 px is ignored in both `update_anim_params` and `on_prepaint` so fractional-
+DPI scaling or scroll snapping does not bump `jumps` or schedule extra frames.
+The indicator carries a `tab-indicator` debug selector under `test` /
+`test-support`. `TabBar::external_indicator` and `TabBar::on_selected_bounds`
+let Quill paint a sliding underline on `Sidebar`'s `AnimationLayer` instead of
+re-rendering cached sidebar rows on every spring frame.
+Background: `docs/decisions/folder-tabs-no-badge-spring.md`.
 
 0.8.0's "sliding indicator appears after the first frame" (#3574) is a
 different fix: it records where render placed the indicator

@@ -23,9 +23,6 @@ use quill::state::{
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// The shared-media panel's width (`shell_layout`).
-const PANEL_WIDTH: f32 = super::shell_layout::SHARED_MEDIA_PANEL_WIDTH;
-
 impl QuillApp {
     /// The `Ready` body of a photo, video or GIF tab.
     pub(super) fn shared_media_tile_grid(
@@ -39,17 +36,24 @@ impl QuillApp {
         let Some(state) = session.media.shared_media.tab_at(tab) else {
             return div().into_any_element();
         };
-        let layout = GridLayout::for_width(PANEL_WIDTH);
+        let Some(width) = self.shared_media_grid.width(tab) else {
+            return div().into_any_element();
+        };
+        let layout = GridLayout::for_width(f32::from(width.get()));
         let rows = Rc::new(grid_rows(
             &month_sections(&state.items),
             layout.per_row,
-            state.more_askable(),
+            state.more_askable() || state.loading_more(),
         ));
         let sizes: Rc<Vec<ItemSize<Pixels>>> = Rc::new(
             rows.iter()
                 .map(|row| ItemSize::new(px(0.), px(row.height(&layout))))
                 .collect(),
         );
+        let key = PageKey::of(session.media.shared_media.chat_id(), state);
+        let handle = self
+            .shared_media_grid
+            .scroll(tab, key, layout, &rows, &state.items);
         let mut list = v_virtual_list(
             cx.entity(),
             ("shared-media-items", tab.index() as u64),
@@ -65,15 +69,24 @@ impl QuillApp {
         .flex_1()
         .min_h_0()
         .w_full();
-        let key = PageKey::of(session.media.shared_media.chat_id(), state);
-        if let Some(handle) = self.shared_media_grid.scroll(tab, key) {
+        if let Some(handle) = handle {
             list = list.track_scroll(handle);
         }
         div()
+            .relative()
+            .debug_selector(|| "shared-media-photo-grid".into())
             .flex_1()
             .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
+            .on_prepaint(move |bounds, window, _| {
+                let laid_out = bounds.size.width;
+                if laid_out > px(0.) && width.replace(laid_out) != laid_out {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            })
             .children(self.shared_media_date_bar(tab, cx))
             .child(list)
             .into_any_element()
@@ -126,7 +139,13 @@ impl QuillApp {
                 .h(px(row.height(layout)))
                 .flex()
                 .items_center()
-                .child(self.shared_media_load_more(tab, cx))
+                .justify_center()
+                .child(
+                    self.session()
+                        .and_then(|session| session.media.shared_media.tab_at(tab))
+                        .and_then(|state| self.shared_media_pagination_status(tab, state, cx))
+                        .unwrap_or_else(|| self.shared_media_load_more(tab, cx)),
+                )
                 .w_full()
                 .into_any_element(),
         }
@@ -230,10 +249,11 @@ impl QuillApp {
             });
         if is_message {
             tile_view
+                .test_support()
                 .context_menu(self.shared_media_context_menu(item, cx))
                 .into_any_element()
         } else {
-            tile_view.into_any_element()
+            tile_view.test_support().into_any_element()
         }
     }
 }

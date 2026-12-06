@@ -81,10 +81,16 @@ enum CopyOutcome {
     Failed(std::io::Error),
 }
 
-fn run_copy(source: &Path, target: SaveTarget) -> CopyOutcome {
+fn run_copy_with_default(
+    source: &Path,
+    target: SaveTarget,
+    os_default: Option<&Path>,
+) -> CopyOutcome {
     let copied = match target {
         SaveTarget::Folder { dir, name } => {
-            if !dir.is_dir() {
+            // A custom folder that vanished between click and completion
+            // counts as unset; the default OS downloads folder can be created.
+            if !dir.is_dir() && os_default != Some(dir.as_path()) {
                 return CopyOutcome::NoFolder;
             }
             quill::media_viewer::save_file_in_dir_as(source, &dir, &name)
@@ -100,6 +106,30 @@ fn run_copy(source: &Path, target: SaveTarget) -> CopyOutcome {
     }
 }
 
+fn run_copy(source: &Path, target: SaveTarget) -> CopyOutcome {
+    let os_dir = quill::media_viewer::os_downloads_dir();
+    run_copy_with_default(source, target, os_dir.as_deref())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DocumentDownloadPlan {
+    Ask { dir: Option<PathBuf>, name: String },
+    Save(SaveTarget),
+    CacheOnly,
+}
+
+fn plan_document_download(
+    ask_download_path: bool,
+    target_dir: Option<PathBuf>,
+    name: Option<String>,
+) -> DocumentDownloadPlan {
+    match (name, target_dir) {
+        (Some(name), dir) if ask_download_path => DocumentDownloadPlan::Ask { dir, name },
+        (Some(name), Some(dir)) => DocumentDownloadPlan::Save(SaveTarget::Folder { dir, name }),
+        _ => DocumentDownloadPlan::CacheOnly,
+    }
+}
+
 impl QuillApp {
     /// The download disc (or name) of a document row: download it, and
     /// copy it where the user saves files once it finishes.
@@ -110,22 +140,24 @@ impl QuillApp {
         cx: &mut Context<Self>,
     ) {
         let prefs = quill::file_prefs::current();
-        let wants_copy = prefs.ask_download_path || prefs.download_dir.is_some();
+        let target_dir = quill::media_viewer::downloads_dir();
+        let wants_copy = prefs.ask_download_path || target_dir.is_some();
         let name = if wants_copy {
             self.savable_document_name(origin)
         } else {
             None
         };
         let sponsored = origin.sponsored();
-        match (name, prefs.download_dir) {
-            (Some(name), dir) if prefs.ask_download_path => {
+        match plan_document_download(prefs.ask_download_path, target_dir, name) {
+            DocumentDownloadPlan::Ask { dir, name } => {
                 self.ask_where_to_save(file_id, origin, &name, dir, cx);
             }
-            (Some(name), Some(dir)) => {
-                let target = SaveTarget::Folder { dir, name };
+            DocumentDownloadPlan::Save(target) => {
                 self.request_media_download_to(file_id, sponsored, Some(target), cx);
             }
-            _ => self.request_media_download(file_id, sponsored, cx),
+            DocumentDownloadPlan::CacheOnly => {
+                self.request_media_download(file_id, sponsored, cx);
+            }
         }
     }
 
@@ -246,19 +278,71 @@ impl QuillApp {
         }
     }
 
-    /// The local file Open and Show in folder use for `file_id`: the saved
-    /// copy while it is still there, else TDLib's.
-    pub(super) fn document_local_path(&self, file_id: FileId) -> Option<PathBuf> {
-        let session = self.session()?;
-        if let Some(copy) = session.media.folder_saves.copy_of(file_id.0)
-            && copy.is_file()
-        {
-            return Some(copy.to_path_buf());
+    /// Resolve a document path for an explicit user click (Open, Show in
+    /// folder, Save As), pruning a stale entry if the user deleted or moved
+    /// the saved file outside Quill.
+    pub(super) fn document_local_path_or_prune(
+        &mut self,
+        file_id: FileId,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        let remote = self
+            .session()
+            .and_then(|s| s.file(file_id))
+            .map(|f| f.remote_unique_id.clone())
+            .unwrap_or_default();
+        let copy = self
+            .session()
+            .and_then(|s| s.media.folder_saves.copy_for(file_id.0, Some(&remote)))
+            .map(Path::to_path_buf);
+        if let Some(copy) = copy {
+            if copy.is_file() {
+                return Some(copy);
+            }
+            self.forget_saved_document(file_id, &remote, cx);
         }
-        session
+        self.session()?
             .file(file_id)
             .and_then(|file| file.usable_path())
             .map(PathBuf::from)
+    }
+
+    fn forget_saved_document(
+        &mut self,
+        file_id: FileId,
+        remote_unique_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(live) = self.live.as_mut() {
+            if live
+                .driver
+                .session
+                .media
+                .folder_saves
+                .forget_saved(file_id.0, Some(remote_unique_id))
+            {
+                let root = live.driver.account_root().to_path_buf();
+                let snapshot = live
+                    .driver
+                    .session
+                    .media
+                    .folder_saves
+                    .saved_by_remote_snapshot();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = quill::state::save_saved_documents(&root, &snapshot);
+                    })
+                    .detach();
+                cx.notify();
+            }
+        } else if let Some(demo) = self.demo_session.as_mut()
+            && demo
+                .media
+                .folder_saves
+                .forget_saved(file_id.0, Some(remote_unique_id))
+        {
+            cx.notify();
+        }
     }
 
     /// Copy the documents that finished since the last poll.
@@ -303,11 +387,32 @@ impl QuillApp {
             CopyOutcome::Saved { dest, downloads } => {
                 let note = quill::media_viewer::saved_note(&dest, downloads.as_deref());
                 if let Some(live) = self.live.as_mut() {
+                    let remote = live
+                        .driver
+                        .session
+                        .file(FileId(file_id))
+                        .map(|file| file.remote_unique_id.clone())
+                        .unwrap_or_default();
                     live.driver
                         .session
                         .media
                         .folder_saves
-                        .note_saved(file_id, dest);
+                        .note_saved(file_id, &remote, dest);
+                    let root = live.driver.account_root().to_path_buf();
+                    let snapshot = live
+                        .driver
+                        .session
+                        .media
+                        .folder_saves
+                        .saved_by_remote_snapshot();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = quill::state::save_saved_documents(&root, &snapshot);
+                        })
+                        .detach();
+                    // Release TDLib's duplicate cache file now that the saved
+                    // copy is recorded and persisted.
+                    let _ = live.driver.delete_cached_file(FileId(file_id));
                 }
                 StatusNote::info(note)
             }
@@ -322,5 +427,78 @@ impl QuillApp {
         };
         self.set_note(note);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CopyOutcome, DocumentDownloadPlan, SaveTarget, plan_document_download,
+        run_copy_with_default,
+    };
+    use std::path::PathBuf;
+
+    #[test]
+    fn default_download_dir_uses_resolved_downloads_dir_matching_settings() {
+        let default_dir = PathBuf::from("/Users/test/Downloads");
+        let plan = plan_document_download(false, Some(default_dir.clone()), Some("a.pdf".into()));
+        assert_eq!(
+            plan,
+            DocumentDownloadPlan::Save(SaveTarget::Folder {
+                dir: default_dir,
+                name: "a.pdf".into(),
+            })
+        );
+        // Protected content (`name == None`) downloads to TDLib's cache only.
+        assert_eq!(
+            plan_document_download(false, Some(PathBuf::from("/Users/test/Downloads")), None),
+            DocumentDownloadPlan::CacheOnly
+        );
+    }
+
+    #[test]
+    fn run_copy_creates_missing_default_dir_but_rejects_missing_custom_dir() {
+        let base = std::env::temp_dir().join(format!(
+            "quill-run-copy-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        assert!(std::fs::create_dir_all(&base).is_ok());
+        let src = base.join("cache.bin");
+        assert!(std::fs::write(&src, b"hello").is_ok());
+
+        let custom_missing = base.join("unmounted");
+        let outcome = run_copy_with_default(
+            &src,
+            SaveTarget::Folder {
+                dir: custom_missing,
+                name: "doc.pdf".into(),
+            },
+            Some(&base.join("Downloads")),
+        );
+        assert!(matches!(outcome, CopyOutcome::NoFolder));
+
+        let default_dl = base.join("Downloads");
+        let outcome = run_copy_with_default(
+            &src,
+            SaveTarget::Folder {
+                dir: default_dl.clone(),
+                name: "doc.pdf".into(),
+            },
+            Some(&default_dl),
+        );
+        assert!(
+            matches!(outcome, CopyOutcome::Saved { .. }),
+            "expected default downloads folder copy to succeed"
+        );
+        if let CopyOutcome::Saved { dest, .. } = outcome {
+            assert_eq!(dest, default_dl.join("doc.pdf"));
+            assert_eq!(
+                std::fs::read(&dest).ok().as_deref(),
+                Some(b"hello".as_slice())
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

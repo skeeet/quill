@@ -1212,7 +1212,9 @@ impl Platform for WindowsPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        write_to_clipboard(item);
+        // QUILL: the hidden platform window owns the clipboard, so it can
+        // render a promised `CF_DIB` when an app pastes it.
+        crate::clipboard::write_to_clipboard_as(item, Some(self.handle));
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
@@ -1395,6 +1397,19 @@ impl WindowsPlatformInner {
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
             WM_QUERYENDSESSION => self.handle_query_end_session(handle, lparam),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
+            // QUILL: the clipboard's delayed `CF_DIB` (`clipboard.rs`).
+            WM_RENDERFORMAT => {
+                crate::clipboard::render_clipboard_format(wparam.0 as u32);
+                Some(0)
+            }
+            WM_RENDERALLFORMATS => {
+                crate::clipboard::render_all_clipboard_formats(handle);
+                Some(0)
+            }
+            WM_DESTROYCLIPBOARD => {
+                crate::clipboard::drop_clipboard_promise();
+                Some(0)
+            }
             _ => self.handle_gpui_events(msg, wparam, lparam),
         };
         if let Some(result) = handled {

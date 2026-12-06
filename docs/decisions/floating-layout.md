@@ -458,19 +458,18 @@ docked slide was measured.
   hover and pressed fills, title, secondary text, the sender's name, the
   typing line, the online dot's ring and the counters' ink. `Tint`
   returns the expressions the row used before (a test compares them).
-  `Solid` fills the row with the accent and draws on it in the accent's
-  text colour; the counters invert (`BadgeInk::OnFill`). Some accents are
-  too light for white text (Quill Light's #2f81f7 is 3.7:1), so the solid
-  fill moves in lightness, hue kept, until its text keeps 5.4:1 and the
-  softened secondary text 4.5:1; a test holds that for every built-in
-  theme and accent.
+  `Card` blends a quiet accent tint into the sidebar and draws a small
+  leading selection mark. The open row uses readable sidebar text and
+  its usual contrast-resolved counters. Tests verify at least 4.5:1 for
+  title and secondary text and 3:1 for the mark against the tinted fill.
+  The [design system](../design-system.md#semantic-roles) records the
+  selection contract for each material.
 - **Search field and folder tabs** (`chrome/list_parts.rs`): the field is
   a pill and the folder tabs take the kit's Pill variant in Floating.
-- Topic rows inside a forum keep the tint, and the select-mode check
-  circle on the open row keeps its accent ring (it shows on the solid
-  fill, but faintly): both are left as they are.
-- Compact mode was not captured (no demo switch for it); the table test
-  proves it is unchanged.
+- Topic rows inside a forum use the tint. The select-mode check circle
+  has its own accent ring, separate from the mark for the open chat.
+- The priority UX follow-up captured both densities in dark, light, and
+  high-contrast themes with the quiet selection.
 
 ## Menus take Web K's shape
 

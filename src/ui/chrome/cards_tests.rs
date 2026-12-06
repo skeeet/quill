@@ -14,6 +14,9 @@ use quill::ids::ChatId;
 use quill::layout_style::LayoutStyle;
 use std::time::Duration;
 
+#[path = "inspector_focus_tests.rs"]
+mod inspector_focus_tests;
+
 fn frames(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
     for _ in 0..3 {
@@ -35,12 +38,21 @@ fn open(
     width: f32,
     layout: LayoutStyle,
 ) -> (Entity<QuillApp>, VisualTestContext) {
+    open_fixture(cx, width, layout, "ready-chats")
+}
+
+fn open_fixture(
+    cx: &mut TestAppContext,
+    width: f32,
+    layout: LayoutStyle,
+    fixture: &'static str,
+) -> (Entity<QuillApp>, VisualTestContext) {
     cx.update(gpui_kit::init);
     cx.update(bind_keys);
     crate::ui::interface_zoom::set_initial_zoom(1.);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot_in = slot.clone();
-    let demo = ScreenshotDemo::named("ready-chats");
+    let demo = ScreenshotDemo::named(fixture);
     let handle = cx.open_window(size(px(width), px(800.)), move |window, cx| {
         let view = cx.new(|cx| QuillApp::new_with_demo(window, cx, None, Some(demo)));
         *slot_in.borrow_mut() = Some(view.clone());
@@ -147,6 +159,141 @@ fn leaving_the_band_drops_the_drawer(cx: &mut TestAppContext) {
     frames(vcx);
     assert!(!held(&app, vcx));
     assert!(app.read_with(vcx, |app, _| !app.shell_layout().drawer()));
+}
+
+#[gpui_kit::test]
+fn held_drawer_contains_tab_and_restores_chats_on_dismissal(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-drawer-tab");
+    let (app, mut vcx) = open(cx, 800., LayoutStyle::Floating);
+    for dismiss in ["escape", "backdrop", "close"] {
+        vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+        slide(&app, &mut vcx);
+        let mut visited = Vec::new();
+        for key in ["tab", "shift-tab"] {
+            for _ in 0..16 {
+                vcx.simulate_keystrokes(key);
+                frames(&mut vcx);
+                let focus = vcx.update(|window, cx| {
+                    assert!(
+                        app.read(cx).focus_sidebar.contains_focused(window, cx),
+                        "{key} escaped the drawer"
+                    );
+                    window.focused(cx)
+                });
+                if !visited.contains(&focus) {
+                    visited.push(focus);
+                }
+            }
+        }
+        assert!(
+            visited.len() > 1,
+            "Tab reaches more than one drawer control"
+        );
+        match dismiss {
+            "escape" => vcx.simulate_keystrokes("escape"),
+            "backdrop" => click_at(&mut vcx, 780., 400.),
+            _ => vcx.update(|window, cx| window.click("sidebar-drawer-close", cx)),
+        }
+        slide(&app, &mut vcx);
+        assert!(!held(&app, &mut vcx));
+        assert_eq!(
+            vcx.update(|window, _| window.find("sidebar-toggle").focused()),
+            Some(true)
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn resize_moves_focus_from_disappearing_drawer_controls(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let _prefs = own_appearance_prefs("quill-drawer-resize-focus");
+    let (app, mut vcx) = open(cx, 800., LayoutStyle::Floating);
+    for width in [600., 926.] {
+        vcx.update(|window, cx| window.click("sidebar-toggle", cx));
+        slide(&app, &mut vcx);
+        let mut close_focused = false;
+        for _ in 0..16 {
+            vcx.simulate_keystrokes("tab");
+            frames(&mut vcx);
+            close_focused =
+                vcx.update(|window, _| window.find("sidebar-drawer-close").focused() == Some(true));
+            if close_focused {
+                break;
+            }
+        }
+        assert!(close_focused, "Tab can reach Close");
+        vcx.simulate_resize(size(px(width), px(800.)));
+        frames(&mut vcx);
+        assert!(!held(&app, &mut vcx));
+        vcx.update(|window, cx| {
+            let app = app.read(cx);
+            let expected = if width == 600. {
+                app.composer.read(cx).focus_handle(cx)
+            } else {
+                app.focus_sidebar.clone()
+            };
+            assert!(expected.is_focused(window), "focus at {width} points");
+        });
+        vcx.simulate_resize(size(px(800.), px(800.)));
+        frames(&mut vcx);
+    }
+    assert_eq!(
+        vcx.update(|window, _| window.find("sidebar-toggle").focused()),
+        Some(true)
+    );
+}
+
+#[gpui_kit::test]
+fn passive_peek_and_docked_sidebar_leave_tab_unrestricted(cx: &mut TestAppContext) {
+    let _prefs = own_appearance_prefs("quill-sidebar-unrestricted-tab");
+    let (app, mut vcx) = open(cx, 800., LayoutStyle::Floating);
+    app.update(&mut vcx, |app, cx| {
+        app.frame
+            .sidebar
+            .set_hidden(true, false, app.frame.sidebar.now());
+        cx.notify();
+    });
+    frames(&mut vcx);
+    vcx.simulate_mouse_move(point(px(1.), px(300.)), None, Modifiers::default());
+    slide(&app, &mut vcx);
+    assert_eq!(
+        app.read_with(&vcx, |app, _| app.frame.sidebar.pointer()),
+        Peek::Hovering
+    );
+    assert!(vcx.debug_bounds("sidebar-peek").is_some());
+
+    for width in [800., 926.] {
+        if width > 800. {
+            vcx.simulate_resize(size(px(width), px(800.)));
+            app.update(&mut vcx, |app, cx| {
+                app.frame
+                    .sidebar
+                    .set_hidden(false, false, app.frame.sidebar.now());
+                cx.notify();
+            });
+            frames(&mut vcx);
+            assert!(vcx.debug_bounds("sidebar-card").is_some());
+        }
+        app.update_in(&mut vcx, |app, window, cx| {
+            window.focus(&app.focus_sidebar, cx)
+        });
+        frames(&mut vcx);
+        assert!(vcx.update(|window, cx| gpui_kit::base::active_focus_trap(window, cx).is_none()));
+        let mut reached_conversation = false;
+        for _ in 0..24 {
+            vcx.simulate_keystrokes("tab");
+            frames(&mut vcx);
+            reached_conversation =
+                vcx.update(|window, _| window.find("sidebar-toggle").focused() == Some(true));
+            if reached_conversation {
+                break;
+            }
+        }
+        assert!(
+            reached_conversation,
+            "Tab can return to the conversation at {width} points"
+        );
+    }
 }
 
 /// Whether one render of the (active) window asks the frame clock to

@@ -38,6 +38,7 @@ use super::app::QuillApp;
 use super::conversation::ConversationPart;
 use super::frame_clock::TickDraw;
 use crate::ui::chrome::frame::ConversationFrame;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::*;
 use quill::ids::ChatId;
@@ -716,9 +717,28 @@ impl QuillApp {
             history = history.a11y_tag(tag.clone());
             composer = composer.a11y_tag(tag.clone());
         }
-        if let (ConversationFrame::Floating(pills), Some(header)) =
-            (self.conversation_frame(), &slices.header)
-        {
+        let floating = match self.conversation_frame() {
+            ConversationFrame::Floating(pills) => {
+                slices.header.as_ref().map(|header| (pills, header))
+            }
+            ConversationFrame::Stacked => None,
+        };
+        let find_slice = self.chat_search_is_open().then(|| {
+            floating
+                .as_ref()
+                .map_or(&parts.slice, |(_, header)| &header.slice)
+                .entity_id()
+        });
+        let pane_height = slices.conversation_height.clone();
+        let column = column.on_prepaint(move |bounds, _, cx| {
+            let height = bounds.size.height;
+            if pane_height.replace(height) != height
+                && let Some(find_slice) = find_slice
+            {
+                cx.notify(find_slice);
+            }
+        });
+        if let Some((pills, header)) = floating {
             return self.floating_column(column, history, header, composer, &pills, chat, cx);
         }
         let hint = self.pull_hint_overlay(cx).map(|hint| {

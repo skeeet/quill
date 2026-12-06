@@ -375,6 +375,7 @@ mod folder_share;
 mod folder_tabs;
 mod folder_tabs_drag;
 mod folder_tabs_fit;
+mod folder_tabs_underline;
 mod folders;
 mod forum_extras;
 mod forward;

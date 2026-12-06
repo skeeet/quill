@@ -20,7 +20,7 @@ pub(crate) enum NoteKind {
     Silent,
 }
 
-/// What a click on the note's toast does besides dismissing it.
+/// The action offered by the toast, or dismissal for a plain note.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NoteClick {
     #[default]
@@ -57,7 +57,7 @@ impl StatusNote {
         }
     }
 
-    /// The same note, and a click on its toast reveals `path`.
+    /// The same note with an action that reveals `path`.
     pub(crate) fn with_reveal(self, path: PathBuf) -> Self {
         self.with_click(NoteClick::Reveal(path))
     }

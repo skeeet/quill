@@ -49,7 +49,8 @@ impl QuillApp {
         let no_files = quill::state::FileMap::default();
         let files = self.session().map_or(&no_files, |s| &s.media.files);
         let roots = self.media_display_roots();
-        let path = viewer_display_path(&item, files, &roots);
+        let saves = self.session().map(|s| &s.media.folder_saves);
+        let path = viewer_display_path_or_saved(&item, files, saves, &roots);
         let Some(path) = path else {
             self.viewer.reorient.cancel();
             self.set_note(StatusNote::silent(tr(
@@ -168,10 +169,9 @@ impl QuillApp {
                 .map(PathBuf::from),
             // A file saves its own bytes, never the thumbnail (an HDR or
             // HEIC original stays as it was sent).
-            MediaViewerKind::ImageFile | MediaViewerKind::File => files
-                .get(&item.download_file_id.0)
-                .and_then(|file| file.usable_path())
-                .map(PathBuf::from),
+            MediaViewerKind::ImageFile | MediaViewerKind::File => {
+                self.document_local_path_or_prune(item.download_file_id, cx)
+            }
         };
         // B13: "Ask where to save each file" opens a save dialog instead of
         // dropping the copy into the download folder.
@@ -199,48 +199,6 @@ impl QuillApp {
                 )));
             }
         }
-        cx.notify();
-    }
-
-    /// The viewer's own "saved to your Downloads folder" toast, with a
-    /// link that reveals the file (tdesktop `showSaveMsgToast`). It hides
-    /// itself after a few seconds.
-    pub(in crate::ui) fn show_saved_toast(
-        &mut self,
-        dest: PathBuf,
-        video: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let text = quill::viewer_extras::saved_toast_text(
-            &dest,
-            quill::media_viewer::downloads_dir().as_deref(),
-            video,
-        );
-        let hide = self.spawn_scoped(cx, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(quill::viewer_extras::SAVED_TOAST_MS))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.viewer.extra.saved_toast = SavedToastStage::None;
-                cx.notify();
-            });
-        });
-        // A newer save replaces the stage, which drops the older timer.
-        self.viewer.extra.saved_toast = SavedToastStage::Shown {
-            toast: quill::viewer_extras::SavedToast { dest, text },
-            _hide: hide,
-        };
-        cx.notify();
-    }
-
-    /// The toast's folder link: show the saved file in the file manager.
-    pub(super) fn reveal_saved_toast_file(&mut self, cx: &mut Context<Self>) {
-        let SavedToastStage::Shown { toast, .. } =
-            std::mem::take(&mut self.viewer.extra.saved_toast)
-        else {
-            return;
-        };
-        self.reveal_in_folder(&toast.dest, cx);
         cx.notify();
     }
 
@@ -353,8 +311,9 @@ impl QuillApp {
         let no_files = quill::state::FileMap::default();
         let files = self.session().map_or(&no_files, |s| &s.media.files);
         let roots = self.media_display_roots();
+        let saves = self.session().map(|s| &s.media.folder_saves);
         let orientation = self.viewer.reorient.orientation();
-        let Some(path) = viewer_display_path(&item, files, &roots) else {
+        let Some(path) = viewer_display_path_or_saved(&item, files, saves, &roots) else {
             self.set_note(StatusNote::error(tr(
                 keys::Q_AV_DOWNLOAD_THE_PHOTO_FIRST_TO_2,
             )));
@@ -594,7 +553,10 @@ impl QuillApp {
         if self.viewer.visibility.show() {
             cx.notify();
         }
-        if self.viewer.visibility.has_timer() || controls_stay_up() {
+        if self.viewer.visibility.has_timer()
+            || self.viewer.visibility.keyboard_held()
+            || controls_stay_up()
+        {
             return;
         }
         self.viewer_idle_check(cx);
@@ -609,7 +571,9 @@ impl QuillApp {
             .now()
             .saturating_duration_since(self.viewer.last_activity)
             .as_millis() as u64;
-        let done = !self.viewer.state.is_open() || self.viewer.visibility.is_hidden();
+        let done = !self.viewer.state.is_open()
+            || self.viewer.visibility.is_hidden()
+            || self.viewer.visibility.keyboard_held();
         if done {
             self.viewer.visibility.timer_done();
             return;

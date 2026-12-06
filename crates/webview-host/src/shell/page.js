@@ -1,23 +1,29 @@
 // The trusted shell around a Telegram mini app.
 //
-// Quill drives this page through `window.__quillShell.command(cmd)` (one of
-// the `HostCommand`s of quill-webview-protocol); the page talks back through
-// `window.ipc.postMessage` with `{t: "shell", event}` for its own controls and
-// `{t: "webapp", event, data}` for everything the bot page posts.
+// This page runs in two modes inside one window:
+// 1. Base chrome (`?overlay=1` absent): renders `#header`, `#stage` (`#loading`
+//    and `#error`), `#footer`, and `#toast`. Reports header/footer layout
+//    bounds (`{ t: "layout", top, bottom }`) so Rust places the sibling bot
+//    WebView at `(0, top, W, H - top - bottom)`.
+// 2. Transparent overlay (`?overlay=1`): renders only `#menu` and
+//    `#popup-backdrop` over a transparent background and notifies Rust via
+//    `{ t: "overlay", stage }` so Rust owns the native focus handoff.
 //
-// The bot page runs in a sandboxed cross-origin <iframe>. telegram-web-app.js
-// detects the frame and uses `window.parent.postMessage(JSON.stringify(
-// {eventType, eventData}), '*')`; answers go back as the same JSON through
-// `iframe.contentWindow.postMessage`. The shell answers only the events that
-// describe itself (viewport, safe area, theme) and relays the bottom, back and
-// settings button presses; every other event is Quill's to validate.
+// Rust drives both views through `window.__quillShell.command(cmd)`.
 (function () {
   'use strict';
 
+  const isOverlay = new URLSearchParams(window.location.search).get('overlay') === '1';
+
   const $ = (id) => document.getElementById(id);
-  const frameWrap = $('frame-wrap');
-  const loading = $('loading');
+  const shell = $('shell');
   const header = $('header');
+  const stage = $('stage');
+  const loading = $('loading');
+  const errorEl = $('error');
+  const errorMessageEl = $('error-message');
+  const errorReloadButton = $('error-reload');
+  const errorOpenButton = $('error-open');
   const titleEl = $('title');
   const subtitleEl = $('subtitle');
   const backButton = $('back');
@@ -27,28 +33,32 @@
   const buttonsEl = $('buttons');
   const menu = $('menu');
   const popupBackdrop = $('popup-backdrop');
+  const popupDialog = $('popup');
   const popupTitle = $('popup-title');
   const popupMessage = $('popup-message');
   const popupButtons = $('popup-buttons');
   const toastEl = $('toast');
 
-  const FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-storage-access-by-user-activation';
-  const FRAME_ALLOW = "camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; display-capture 'none'; usb 'none'";
-
   const state = {
-    frame: null,
-    frameLoaded: false,
     theme: null,
     headerColor: '',
     backgroundColor: '',
     bottomBarColor: '',
     menu: [],
-    popup: null,
+    overlay: { kind: 'hidden' },
     main: null,
     secondary: null,
     toastTimer: null,
-    pending: [],
+    lastLayout: null,
   };
+
+  if (isOverlay) {
+    document.documentElement.classList.add('overlay-mode');
+    header.hidden = true;
+    stage.hidden = true;
+    footer.hidden = true;
+    toastEl.hidden = true;
+  }
 
   function ipc(message) {
     if (window.ipc && typeof window.ipc.postMessage === 'function') {
@@ -60,128 +70,75 @@
     ipc({ t: 'shell', event: event });
   }
 
-  function forward(eventType, eventData) {
-    let data = '';
-    if (eventData !== undefined && eventData !== null) {
-      try {
-        data = typeof eventData === 'string' ? eventData : JSON.stringify(eventData);
-      } catch (e) {
-        data = '';
-      }
-    }
-    ipc({ t: 'webapp', event: String(eventType), data: data });
+  function shellInternal(kind) {
+    ipc({ t: 'shell_internal', kind: kind });
   }
 
-  // Deliver a bridge event to the bot page.
-  function emit(eventType, eventData) {
-    const frame = state.frame;
-    if (!frame || !frame.contentWindow) {
+  function bridgeEvent(eventName) {
+    ipc({ t: 'bridge_event', event: String(eventName) });
+  }
+
+  function reportLayout(onlyIfChanged) {
+    if (isOverlay) {
       return;
     }
-    if (!state.frameLoaded) {
-      if (state.pending.length < 64) {
-        state.pending.push([eventType, eventData]);
-      }
+    const top = header.hidden ? 0 : Math.max(0, Math.round(header.getBoundingClientRect().bottom));
+    const bottom = footer.hidden ? 0 : Math.max(0, Math.round(footer.getBoundingClientRect().height));
+    if (onlyIfChanged && state.lastLayout && state.lastLayout.top === top && state.lastLayout.bottom === bottom) {
       return;
     }
-    try {
-      frame.contentWindow.postMessage(JSON.stringify({ eventType: eventType, eventData: eventData || {} }), '*');
-    } catch (e) {
-      // The frame is navigating; nothing to do.
+    state.lastLayout = { top: top, bottom: bottom };
+    ipc({ t: 'layout', top: top, bottom: bottom });
+  }
+
+  function setOverlay(next) {
+    const changed = next.kind !== state.overlay.kind;
+    state.overlay = next;
+    if (changed) {
+      ipc({ t: 'overlay', stage: next.kind });
     }
   }
 
-  function viewportData() {
-    const rect = frameWrap.getBoundingClientRect();
-    return { height: Math.round(rect.height), width: Math.round(rect.width), is_state_stable: true, is_expanded: true };
+  function focusActiveOverlay() {
+    if (state.overlay.kind === 'popup') {
+      state.overlay.focused.focus();
+    } else if (state.overlay.kind === 'menu' && !menu.contains(document.activeElement)) {
+      menu.querySelector('.menu-item')?.focus();
+    }
   }
 
-  function safeArea() {
-    return { top: 0, bottom: 0, left: 0, right: 0 };
+  function reportChromeFocus() {
+    ipc({ t: 'focus', focus: document.hasFocus() ? 'focused' : 'unfocused' });
   }
 
-  // Events the shell answers itself: they describe this page, not the account.
-  function handleLocally(eventType, eventData) {
-    switch (eventType) {
-      case 'iframe_ready':
-      case 'iframe_will_reload':
-        return true;
-      case 'web_app_request_viewport':
-      case 'web_app_expand':
-        emit('viewport_changed', viewportData());
-        return true;
-      case 'web_app_request_safe_area':
-        emit('safe_area_changed', safeArea());
-        return true;
-      case 'web_app_request_content_safe_area':
-        emit('content_safe_area_changed', safeArea());
-        return true;
-      case 'web_app_request_theme':
-        if (state.theme) {
-          emit('theme_changed', { theme_params: themeParams() });
+  function updateChromeOverlay(kind, restorePriorFocus) {
+    const previous = state.overlay;
+    if (kind !== 'hidden') {
+      if (previous.kind === 'hidden') {
+        const target = kind === 'popup' && restorePriorFocus ? document.activeElement : menuButton;
+        state.overlay = { kind, returnFocus: target };
+      } else {
+        state.overlay = { kind, returnFocus: previous.returnFocus };
+      }
+      shell.inert = true;
+    } else {
+      state.overlay = { kind };
+      shell.inert = false;
+      if (previous.kind !== 'hidden') {
+        const target = previous.returnFocus;
+        const canRestore = shell.contains(target);
+        if (canRestore) {
+          target.focus();
         }
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  window.addEventListener('message', function (event) {
-    const frame = state.frame;
-    if (!frame || event.source !== frame.contentWindow) {
-      return;
-    }
-    let parsed = event.data;
-    if (typeof parsed === 'string') {
-      try {
-        parsed = JSON.parse(parsed);
-      } catch (e) {
-        return;
+        if (!canRestore || document.activeElement !== target) {
+          menuButton.focus();
+        }
       }
     }
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.eventType !== 'string') {
-      return;
-    }
-    const eventType = parsed.eventType;
-    const eventData = parsed.eventData;
-    if (eventType === 'web_app_ready') {
-      hideLoading();
-    }
-    if (handleLocally(eventType, eventData)) {
-      return;
-    }
-    forward(eventType, eventData);
-  });
-
-  function hideLoading() {
-    loading.hidden = true;
+    menuButton.setAttribute('aria-expanded', kind === 'menu' ? 'true' : 'false');
   }
 
   // Theme -------------------------------------------------------------------
-
-  function themeParams() {
-    const t = state.theme;
-    if (!t) {
-      return {};
-    }
-    return {
-      bg_color: t.bg_color,
-      secondary_bg_color: t.secondary_bg_color,
-      header_bg_color: t.header_bg_color,
-      bottom_bar_bg_color: t.bottom_bar_bg_color,
-      section_bg_color: t.section_bg_color,
-      section_separator_color: t.section_separator_color,
-      text_color: t.text_color,
-      accent_text_color: t.accent_text_color,
-      section_header_text_color: t.section_header_text_color,
-      subtitle_text_color: t.subtitle_text_color,
-      destructive_text_color: t.destructive_text_color,
-      hint_color: t.hint_color,
-      link_color: t.link_color,
-      button_color: t.button_color,
-      button_text_color: t.button_text_color,
-    };
-  }
 
   function isHex(color) {
     return typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color);
@@ -206,41 +163,12 @@
     set('--button', t.button_color, '#2563eb');
     set('--button-text', t.button_text_color, '#ffffff');
     set('--destructive', t.destructive_text_color, '#dc2626');
-    document.documentElement.style.colorScheme = t.color_scheme === 'dark' ? 'dark' : 'light';
-  }
-
-  // Frame -------------------------------------------------------------------
-
-  function load(url) {
-    if (state.frame) {
-      state.frame.remove();
-      state.frame = null;
-    }
-    state.frameLoaded = false;
-    state.pending = [];
-    loading.hidden = false;
-    const frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', FRAME_SANDBOX);
-    frame.setAttribute('allow', FRAME_ALLOW);
-    frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    frame.setAttribute('title', 'Mini app');
-    frame.addEventListener('load', function () {
-      state.frameLoaded = true;
-      const queued = state.pending;
-      state.pending = [];
-      queued.forEach((item) => emit(item[0], item[1]));
-      shellEvent({ kind: 'frame_loaded' });
-      // Pages that never call web_app_ready still get to show.
-      setTimeout(hideLoading, 1500);
-    });
-    frame.src = url;
-    frameWrap.appendChild(frame);
-    state.frame = frame;
-  }
-
-  function reload() {
-    if (state.frame) {
-      load(state.frame.src);
+    const scheme = t.color_scheme === 'dark' ? 'dark' : 'light';
+    if (isOverlay) {
+      menu.style.colorScheme = scheme;
+      popupBackdrop.style.colorScheme = scheme;
+    } else {
+      root.colorScheme = scheme;
     }
   }
 
@@ -250,6 +178,25 @@
     titleEl.textContent = title || '';
     document.title = title || 'Mini app';
   }
+
+  function showLoadingState() {
+    if (isOverlay) {
+      return;
+    }
+    errorEl.hidden = true;
+    loading.hidden = false;
+  }
+
+  function showErrorState(message) {
+    if (isOverlay) {
+      return;
+    }
+    loading.hidden = true;
+    errorMessageEl.textContent = typeof message === 'string' ? message : '';
+    errorEl.hidden = false;
+  }
+
+  // Menu (overlay mode) -----------------------------------------------------
 
   function renderMenu() {
     menu.replaceChildren();
@@ -269,11 +216,11 @@
       button.addEventListener('click', function () {
         closeMenu();
         if (item.id === 'settings') {
-          emit('settings_button_pressed', {});
+          bridgeEvent('settings_button_pressed');
           return;
         }
         if (item.id === 'reload') {
-          reload();
+          shellInternal('reload');
         }
         shellEvent({ kind: 'menu', id: item.id });
       });
@@ -282,46 +229,63 @@
   }
 
   function openMenu() {
-    if (!state.menu.length) {
+    if (!isOverlay || !state.menu.length || state.overlay.kind === 'popup') {
       return;
     }
     renderMenu();
     menu.hidden = false;
-    menuButton.setAttribute('aria-expanded', 'true');
-    const first = menu.querySelector('.menu-item');
-    if (first) {
-      first.focus();
-    }
+    setOverlay({ kind: 'menu' });
+    focusActiveOverlay();
   }
 
   function closeMenu() {
-    menu.hidden = true;
-    menuButton.setAttribute('aria-expanded', 'false');
+    if (state.overlay.kind === 'menu') {
+      menu.hidden = true;
+      setOverlay({ kind: 'hidden' });
+    }
   }
 
+  menuButton.setAttribute('aria-expanded', 'false');
+
   menuButton.addEventListener('click', function () {
-    if (menu.hidden) {
-      openMenu();
-    } else {
-      closeMenu();
+    if (!isOverlay) {
+      shellInternal('open_menu');
     }
   });
 
   document.addEventListener('mousedown', function (event) {
-    if (!menu.hidden && !menu.contains(event.target) && event.target !== menuButton && !menuButton.contains(event.target)) {
+    if (isOverlay && state.overlay.kind === 'menu' && !menu.contains(event.target)) {
+      event.preventDefault();
       closeMenu();
     }
   });
 
   closeButton.addEventListener('click', function () {
-    shellEvent({ kind: 'close', force: false });
+    if (!isOverlay) {
+      shellEvent({ kind: 'close', force: false });
+    }
   });
 
   backButton.addEventListener('click', function () {
-    emit('back_button_pressed', {});
+    if (!isOverlay) {
+      bridgeEvent('back_button_pressed');
+    }
   });
 
-  // Bottom buttons ----------------------------------------------------------
+  errorReloadButton.addEventListener('click', function () {
+    if (!isOverlay) {
+      showLoadingState();
+      shellInternal('reload');
+    }
+  });
+
+  errorOpenButton.addEventListener('click', function () {
+    if (!isOverlay) {
+      shellInternal('open_external');
+    }
+  });
+
+  // Bottom buttons (base mode) ----------------------------------------------
 
   function makeBottomButton(spec, id, eventName) {
     const button = document.createElement('button');
@@ -341,19 +305,22 @@
     button.appendChild(label);
     button.addEventListener('click', function () {
       if (!button.disabled) {
-        emit(eventName, {});
+        bridgeEvent(eventName);
       }
     });
     return button;
   }
 
   function renderButtons() {
+    if (isOverlay) {
+      return;
+    }
     buttonsEl.replaceChildren();
     const main = state.main && state.main.visible ? state.main : null;
     const secondary = state.secondary && state.secondary.visible ? state.secondary : null;
     if (!main && !secondary) {
       footer.hidden = true;
-      requestAnimationFrame(() => emit('viewport_changed', viewportData()));
+      reportLayout();
       return;
     }
     const position = secondary ? (secondary.position || 'left') : 'left';
@@ -365,71 +332,147 @@
       : [mainButton, secondaryButton];
     order.forEach((button) => button && buttonsEl.appendChild(button));
     footer.hidden = false;
-    requestAnimationFrame(() => emit('viewport_changed', viewportData()));
+    reportLayout();
   }
 
-  // Popups ------------------------------------------------------------------
+  // Popups (overlay mode) ---------------------------------------------------
 
   function showPopup(popup) {
-    state.popup = popup;
-    popupTitle.textContent = popup.title || '';
-    popupMessage.textContent = popup.message || '';
-    popupButtons.replaceChildren();
-    (popup.buttons || []).forEach((spec) => {
+    if (!isOverlay || !popup || typeof popup !== 'object') {
+      return;
+    }
+
+    const title = (popup.title || '').trim();
+    const message = popup.message || '';
+    const hasMessage = Boolean(message.trim());
+    popupTitle.textContent = title;
+    popupMessage.textContent = message;
+    popupDialog.setAttribute('aria-labelledby', title ? 'popup-title' : 'popup-message');
+    if (!title && !hasMessage) {
+      popupDialog.removeAttribute('aria-labelledby');
+      popupDialog.setAttribute('aria-label', subtitleEl.textContent);
+    } else {
+      popupDialog.removeAttribute('aria-label');
+    }
+    if (title && hasMessage) {
+      popupDialog.setAttribute('aria-describedby', 'popup-message');
+    } else {
+      popupDialog.removeAttribute('aria-describedby');
+    }
+
+    const previous = state.overlay;
+    const menuFocus = previous.kind === 'menu' ? document.activeElement : previous.menuFocus;
+    const active = { kind: 'popup', id: popup.id, focused: popupDialog, menuFocus };
+    const actions = (popup.buttons || []).map((spec) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'popup-button' + (spec.kind === 'destructive' ? ' destructive' : '');
       button.textContent = spec.text;
-      button.addEventListener('click', () => closePopup(spec.id));
-      popupButtons.appendChild(button);
+      button.addEventListener('click', () => closePopup(active, spec.id));
+      return { button, kind: spec.kind };
     });
+    popupButtons.replaceChildren(...actions.map(({ button }) => button));
+
+    const initial = actions.find(({ kind }) => kind === 'cancel')
+      || actions.find(({ kind }) => kind === 'close')
+      || actions.findLast(({ kind }) => kind !== 'destructive');
+    active.focused = initial?.button || popupDialog;
+    menu.hidden = true;
     popupBackdrop.hidden = false;
-    const first = popupButtons.querySelector('.popup-button:last-child');
-    if (first) {
-      first.focus();
-    }
+    setOverlay(active);
+    focusActiveOverlay();
   }
 
-  function closePopup(buttonId) {
-    const popup = state.popup;
-    if (!popup) {
+  function closePopup(active, buttonId, resumeMenu = true) {
+    if (active.kind !== 'popup' || active !== state.overlay) {
       return;
     }
-    state.popup = null;
     popupBackdrop.hidden = true;
-    shellEvent({ kind: 'popup_closed', id: popup.id, button: buttonId || '' });
+    if (resumeMenu && active.menuFocus && state.menu.length) {
+      menu.hidden = false;
+      setOverlay({ kind: 'menu' });
+      if (menu.contains(active.menuFocus)) {
+        active.menuFocus.focus();
+      } else {
+        focusActiveOverlay();
+      }
+    } else {
+      setOverlay({ kind: 'hidden' });
+    }
+    shellEvent({ kind: 'popup_closed', id: active.id, button: buttonId || '' });
   }
 
+  function closeOverlays() {
+    if (state.overlay.kind === 'popup') {
+      closePopup(state.overlay, '', false);
+    } else {
+      closeMenu();
+    }
+  }
+
+  function movePopupFocus(reverse) {
+    const stops = Array.from(popupButtons.children);
+    if (popupMessage.scrollHeight > popupMessage.clientHeight) {
+      stops.unshift(popupMessage);
+    }
+
+    const index = stops.indexOf(document.activeElement);
+    const next = index + (reverse ? -1 : 1);
+    const edge = reverse ? stops.at(-1) : stops[0];
+    const target = (index === -1 ? edge : stops.at(next) || edge) || popupDialog;
+    target.focus();
+  }
+
+  popupDialog.addEventListener('focusin', function (event) {
+    if (state.overlay.kind === 'popup') {
+      state.overlay.focused = event.target;
+    }
+  });
+
   popupBackdrop.addEventListener('mousedown', function (event) {
-    if (event.target === popupBackdrop) {
-      closePopup('');
+    if (isOverlay && event.target === popupBackdrop) {
+      event.preventDefault();
+      closePopup(state.overlay, '');
     }
   });
 
   document.addEventListener('keydown', function (event) {
+    if (isOverlay && state.overlay.kind === 'popup' && event.key === 'Tab') {
+      event.preventDefault();
+      movePopupFocus(event.shiftKey);
+      return;
+    }
     if (event.key !== 'Escape') {
       return;
     }
-    if (state.popup) {
-      closePopup('');
-    } else if (!menu.hidden) {
-      closeMenu();
-      menuButton.focus();
-    } else {
+    event.preventDefault();
+    if (event.repeat) {
+      return;
+    }
+    if (isOverlay) {
+      if (state.overlay.kind === 'popup') {
+        closePopup(state.overlay, '');
+      } else {
+        closeMenu();
+      }
+    } else if (state.overlay.kind === 'hidden') {
       shellEvent({ kind: 'close', force: false });
     }
   });
 
-  // Toast -------------------------------------------------------------------
+  // Toast (base mode) -------------------------------------------------------
 
   function toast(text) {
+    if (isOverlay || !text) {
+      return;
+    }
     toastEl.textContent = text;
     toastEl.hidden = false;
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2800);
   }
 
-  // Commands from Quill -------------------------------------------------------
+  // Commands from Quill / Rust ----------------------------------------------
 
   function command(cmd) {
     if (!cmd || typeof cmd !== 'object') {
@@ -442,22 +485,41 @@
         state.backgroundColor = '';
         state.bottomBarColor = '';
         applyTheme();
-        setTitle(cmd.title);
         state.menu = Array.isArray(cmd.menu) ? cmd.menu : [];
-        load(cmd.url);
+        if (isOverlay) {
+          closeOverlays();
+        } else {
+          state.main = null;
+          state.secondary = null;
+          renderButtons();
+          backButton.hidden = true;
+          clearTimeout(state.toastTimer);
+          toastEl.hidden = true;
+          setTitle(cmd.title);
+          showLoadingState();
+          reportLayout();
+        }
         break;
       case 'set_title':
-        setTitle(cmd.title);
+        if (!isOverlay) {
+          setTitle(cmd.title);
+        }
         break;
       case 'set_theme':
         state.theme = cmd.theme;
         applyTheme();
-        emit('theme_changed', { theme_params: themeParams() });
         break;
       case 'set_menu':
         state.menu = Array.isArray(cmd.menu) ? cmd.menu : [];
-        if (!menu.hidden) {
+        if (isOverlay && (state.overlay.kind === 'menu' || state.overlay.menuFocus)) {
           renderMenu();
+          if (state.overlay.kind === 'menu') {
+            if (state.menu.length) {
+              focusActiveOverlay();
+            } else {
+              closeMenu();
+            }
+          }
         }
         break;
       case 'main_button':
@@ -469,7 +531,9 @@
         renderButtons();
         break;
       case 'back_button':
-        backButton.hidden = !cmd.visible;
+        if (!isOverlay) {
+          backButton.hidden = !cmd.visible;
+        }
         break;
       case 'header_color':
         state.headerColor = isHex(cmd.color) ? cmd.color : '';
@@ -489,28 +553,78 @@
       case 'show_popup':
         showPopup(cmd.popup);
         break;
-      case 'emit':
-        emit(cmd.event, cmd.data);
-        break;
       case 'toast':
         toast(cmd.text);
         break;
       case 'reload':
-        reload();
+        if (isOverlay) {
+          closeOverlays();
+        } else {
+          showLoadingState();
+        }
+        break;
+      case 'loading':
+        if (!isOverlay) {
+          if (cmd.visible) {
+            showLoadingState();
+          } else {
+            loading.hidden = true;
+          }
+        }
+        break;
+      case 'load_error':
+        showErrorState(cmd.message);
+        break;
+      case 'open_menu':
+        openMenu();
+        break;
+      case 'chrome_overlay':
+        if (!isOverlay) {
+          updateChromeOverlay(cmd.stage, cmd.restore_prior_focus);
+        }
         break;
       default:
         break;
     }
   }
 
-  let resizeTimer = null;
+  let resizeRaf = 0;
   window.addEventListener('resize', function () {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => emit('viewport_changed', viewportData()), 60);
+    if (isOverlay) {
+      return;
+    }
+    if (resizeRaf) {
+      cancelAnimationFrame(resizeRaf);
+    }
+    resizeRaf = requestAnimationFrame(function () {
+      resizeRaf = 0;
+      reportLayout();
+    });
   });
 
+  window.addEventListener('load', function () {
+    reportLayout(true);
+  });
+
+  document.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+  });
+
+  if (isOverlay) {
+    window.addEventListener('focus', focusActiveOverlay);
+  } else {
+    window.addEventListener('focus', reportChromeFocus);
+    window.addEventListener('blur', reportChromeFocus);
+  }
+
   window.__quillShell = { command: command };
-  subtitleEl.textContent = 'Mini app';
-  header.hidden = false;
+  if (!isOverlay) {
+    subtitleEl.textContent = 'Mini app';
+    header.hidden = false;
+  }
   ipc({ t: 'shell_ready' });
+  reportLayout();
+  if (!isOverlay) {
+    reportChromeFocus();
+  }
 })();

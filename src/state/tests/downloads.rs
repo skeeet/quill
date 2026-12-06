@@ -13,6 +13,7 @@ fn sound_download_error_drops_pending_playback() {
             id: FileId(91),
             size: 0,
             expected_size: 100,
+            remote_unique_id: String::new(),
             local: LocalFileState::from_parts(String::new(), true, false, false, 0),
         },
         true,
@@ -378,6 +379,7 @@ fn completed_user_downloads_land_in_recent_list() {
         id: FileId(id),
         size: 100,
         expected_size: 100,
+        remote_unique_id: String::new(),
         local: LocalFileState::from_parts(format!("/tmp/{id}.bin"), true, false, true, 100),
     };
     // User-initiated download completing → recorded.
@@ -596,6 +598,7 @@ fn paused_download_survives_idle_file_updates_in_either_order() {
                 id: FileId(31),
                 size: 100,
                 expected_size: 100,
+                remote_unique_id: String::new(),
                 local: LocalFileState::from_parts(String::new(), true, false, false, 25),
             },
             true,
@@ -628,6 +631,7 @@ fn doc_file(id: i32, active: bool, completed: bool) -> ParsedFile {
         id: FileId(id),
         size: 100,
         expected_size: 100,
+        remote_unique_id: String::new(),
         local: LocalFileState::from_parts(
             path,
             true,

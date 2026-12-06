@@ -93,10 +93,12 @@ impl QuillApp {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
-    /// Cancel, the close button or Escape: the files go, the text stays in
-    /// the field, which is the composer's again and takes the focus.
+    /// Cancel preparation and return the caption to the focused composer.
     pub(in crate::ui) fn cancel_send_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_send_menu(cx);
+        if let Some(slot) = self.send_slot() {
+            self.composer_sends.prep.cancel_preparation(&slot);
+        }
         self.clear_attachment(cx);
         self.focus_caption(window, cx);
     }

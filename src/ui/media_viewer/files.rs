@@ -22,7 +22,7 @@ impl QuillApp {
         file_id: FileId,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.document_local_path(file_id) else {
+        let Some(path) = self.document_local_path_or_prune(file_id, cx) else {
             let origin = crate::ui::message_media::DocOrigin::Message(chat_id, message_id);
             self.request_document_download(file_id, origin, cx);
             return;
@@ -85,7 +85,12 @@ impl QuillApp {
         {
             return None;
         }
-        Some(FileCard::new(item, files, downloading))
+        Some(FileCard::new(
+            item,
+            files,
+            downloading,
+            self.session().map(|s| &s.media.folder_saves),
+        ))
     }
 }
 
@@ -137,10 +142,11 @@ impl FileCard {
         item: &MediaViewerItem,
         files: &quill::state::FileMap,
         downloading: &quill::state::DownloadIntents,
+        saves: Option<&quill::state::FolderSaves>,
     ) -> Self {
         let file_id = item.download_file_id;
         let file = files.get(&file_id.0);
-        let state = if file.and_then(|f| f.usable_path()).is_some() {
+        let state = if file_is_ready(file_id, files, saves) {
             FileView::Local
         } else if file_is_downloading(file_id, files, downloading) {
             FileView::Downloading(file.and_then(ParsedFile::download_progress))

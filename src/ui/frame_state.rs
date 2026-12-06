@@ -84,11 +84,15 @@ pub(crate) struct FrameUi {
     pub(super) motion: super::motion::MotionState,
     /// Chat list column width (drag its right edge; double-click resets).
     pub(super) sidebar_width: Pixels,
+    pub(super) sidebar_resize: Option<super::navigation::SidebarResizeOrigin>,
     /// Whether the chat list column is hidden, and its slide and peek.
     pub(super) sidebar: super::sidebar_reveal::SidebarReveal,
     pub(super) sidebar_trigger: gpui_kit::FocusHandle,
+    /// Focus scope drawn only around the held Floating drawer.
+    pub(super) sidebar_drawer_focus: gpui_kit::FocusHandle,
     /// The side panel column's slide (`panel_reveal`).
     pub(super) panels: super::panel_reveal::PanelReveal,
+    pub(super) panel_overlay: super::shell_layout::PanelOverlay,
     /// Surfaces that come and go with their state (`surface_reveal`), of
     /// the window in place: a chat window swaps in its own (`slot`).
     pub(super) surfaces: super::surface_reveal::Surfaces,
@@ -176,12 +180,15 @@ impl FrameUi {
                     state.sidebar_width
                 }),
             ),
+            sidebar_resize: None,
             sidebar: super::sidebar_reveal::SidebarReveal::new(
                 stored.is_some_and(|state| state.sidebar_hidden),
                 std::time::Instant::now(),
             ),
             sidebar_trigger: cx.focus_handle(),
+            sidebar_drawer_focus: cx.focus_handle(),
             panels: super::panel_reveal::PanelReveal::new(std::time::Instant::now()),
+            panel_overlay: super::shell_layout::PanelOverlay::new(cx),
             surfaces: super::surface_reveal::Surfaces::new(std::time::Instant::now()),
             main_width: px(0.),
             window_state_save: StateSaveTimer::Idle,

@@ -344,7 +344,7 @@ pub(super) fn session_chat_row(
         glass,
     } = input;
     let id = chat.id;
-    // The open row's colours: Classic's tint, the solid accent row, or on
+    // The open row's colours: Classic's tint, the quiet Floating fill, or on
     // glass the theme's text over a glass highlight.
     let ink = match glass {
         Some(_) => RowInk::on_glass(selected, rest_fill, muted_fg, cx.theme()),
@@ -517,6 +517,18 @@ pub(super) fn session_chat_row(
                 .active(move |s| s.bg(pressed))
         })
         .bg(ink.fill)
+        .when_some(ink.selection_mark, |this, mark| {
+            this.relative().child(
+                div()
+                    .absolute()
+                    .left(px(2.))
+                    .top(relative(0.33))
+                    .bottom(relative(0.33))
+                    .w(px(2.))
+                    .rounded_full()
+                    .bg(mark),
+            )
+        })
         .when_some(ink.title, |this, title| this.text_color(title))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             // Slice CL3: in multi-select mode a row click toggles the
@@ -970,7 +982,8 @@ pub(in crate::ui) use folder_tag_context::FolderTagContext;
 mod promoted_demo;
 mod row_ink;
 pub(in crate::ui) use row_ink::{
-    BadgeInk, RowInk, open_row_hover_fill, tinted_open_row_hover_fill, unread_badge_colors,
+    BadgeInk, RowInk, floating_selection_fill, muted_count_colors, open_row_hover_fill,
+    tinted_open_row_hover_fill, unread_badge_colors,
 };
 mod selected_fg;
 pub(crate) use selected_fg::selected_secondary_fg;

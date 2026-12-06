@@ -182,7 +182,9 @@ pub(super) trait WindowActions: InteractiveElement + Sized {
             true
         });
         let el = on::<_, OpenChatSearch>(el, o, scope, |app, _, window, cx| {
-            app.open_chat_search_ui(window, cx);
+            if !app.settings_search_shortcut(window, cx) {
+                app.open_chat_search_ui(window, cx);
+            }
             true
         });
         let el = on::<_, ChatSearchNewer>(el, o, scope, |app, _, _, cx| {

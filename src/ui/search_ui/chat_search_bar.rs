@@ -1,9 +1,14 @@
 //! Methods moved out of `search_ui.rs` to keep files under 1000 lines.
 
 use super::*;
+use crate::ui::chat_window::{ChatOpen, ChatOpenRoute};
 use crate::ui::chrome::bars::BarLine;
 use crate::ui::status_note::StatusNote;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use quill::lang::{keys, tr, tr_with};
+
+// Leave most of the conversation pane to history and its controls.
+const FIND_HITS_VIEWPORT_SHARE: f32 = 0.2;
 
 impl QuillApp {
     pub(in crate::ui) fn chat_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -146,7 +151,7 @@ impl QuillApp {
                     .items_center()
                     .gap_1()
                     .child(
-                        div().id("chat-search-field").flex_1().child(
+                        div().id("chat-search-field").flex_1().test_support().child(
                             crate::ui::chrome::list_parts::search_field(
                                 Textarea::new(if picker_open {
                                     &self.search_ui.member_input
@@ -260,21 +265,58 @@ impl QuillApp {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(if picker_open { String::new() } else { caption }),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(!picker_open, |row| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(caption),
+                        )
+                        .when(status == SearchStateView::Failed, |row| {
+                            row.child(
+                                Button::new("chat-search-retry")
+                                    .label(tr(keys::Q_CHAT_RETRY))
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.retry_find(window, cx);
+                                    })),
+                            )
+                        })
+                    }),
             )
             .when_some(picker, |this, picker| {
                 this.child(self.chat_search_picker(&picker, cx))
             })
             .when(list_shown && !picker_open, |this| {
-                let mut list = div().id("chat-search-hits").flex().flex_col().gap_1();
-                for (message_id, preview, date, selected) in hits {
-                    list = list.child(chat_search_hit_row(
-                        message_id, preview, date, &query, selected, cx,
-                    ));
-                }
-                this.child(list)
+                let max_height =
+                    self.slices.window.conversation_height.get() * FIND_HITS_VIEWPORT_SHARE;
+                let rows = hits
+                    .into_iter()
+                    .map(|(message_id, preview, date, selected)| {
+                        chat_search_hit_row(message_id, preview, date, &query, selected, cx)
+                            .into_any_element()
+                    });
+                this.child(
+                    div()
+                        .id("chat-search-hits")
+                        // Floating bars normally pass wheel events to history.
+                        .occlude()
+                        .test_support()
+                        .flex_none()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .max_h(max_height)
+                                .children(rows)
+                                .overflow_y_scrollbar(),
+                        ),
+                )
             })
             .when(more_failed && list_shown && !picker_open, |this| {
                 this.child(
@@ -375,25 +417,12 @@ impl QuillApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(row) = self.chat_list.keys.search_selection() {
-            self.open_search_row(row, window, cx);
-            return;
-        }
-        let chat = self
-            .session()
-            .and_then(|session| session.search.search.merged_chat_ids().first().copied());
-        let message = self.session().and_then(|session| {
-            session
-                .search
-                .search
-                .messages
-                .first()
-                .map(|hit| (hit.chat_id, hit.message_id))
+        let rendered = self.session().is_some_and(|session| {
+            session.search.search.is_open()
+                && session.search.search.epoch == self.search_ui.seen_epoch.get()
         });
-        if let Some(chat_id) = chat {
-            self.select_search_chat(chat_id, window, cx);
-        } else if let Some((chat_id, message_id)) = message {
-            self.select_search_message(chat_id, message_id, window, cx);
+        if rendered && let Some(row) = self.chat_list.keys.search_activation() {
+            self.open_search_row(row, window, cx);
         }
     }
 
@@ -408,10 +437,8 @@ impl QuillApp {
         }
         // A chat with a window of its own shows there; one asked for inside
         // a chat window shows in the main window.
-        if self
-            .route_chat_open(crate::ui::chat_window::ChatOpen::new(chat_id), cx)
-            .is_none()
-        {
+        // routed: route_search_open calls the router and allows only an in-place open here.
+        if !self.route_search_open(ChatOpen::new(chat_id), window, cx) {
             return;
         }
         let (text, reply, now_ms) = self.leaving_draft_parts(cx);
@@ -448,12 +475,7 @@ impl QuillApp {
             session.open_chat(chat_id);
             self.set_note(StatusNote::silent(tr(keys::Q_CHAT_CHAT_SELECTED)));
         }
-        self.enter_chat_ui(chat_id, cx);
-        self.restore_open_draft(window, cx);
-        self.search_ui
-            .input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        cx.notify();
+        self.finish_search_open(chat_id, window, cx);
     }
 
     pub(in crate::ui) fn select_search_message(
@@ -466,8 +488,9 @@ impl QuillApp {
         if !self.agent_may_open(chat_id) {
             return;
         }
-        let open = crate::ui::chat_window::ChatOpen::new(chat_id).at(message_id);
-        if self.route_chat_open(open, cx).is_none() {
+        let open = ChatOpen::new(chat_id).at(message_id);
+        // routed: route_search_open handles a detached target before this window jumps.
+        if !self.route_search_open(open, window, cx) {
             return;
         }
         let (text, reply, now_ms) = self.leaving_draft_parts(cx);
@@ -504,24 +527,73 @@ impl QuillApp {
             session.open_chat(chat_id);
             self.set_note(StatusNote::silent(tr(keys::Q_CHAT_OPENED_CHAT)));
         }
+        self.finish_search_open(chat_id, window, cx);
+    }
+
+    /// When the destination already has its own window, close the transient
+    /// Search here without changing the chat underneath it.
+    fn route_search_open(
+        &mut self,
+        open: ChatOpen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match self.route_chat_open(open, cx) {
+            ChatOpenRoute::InPlace(_) => true,
+            ChatOpenRoute::Landed => {
+                if !self.windows.in_window() && self.search_is_open() {
+                    self.search_ui.global_return = Default::default();
+                    self.close_search_ui(window, cx);
+                    self.close_sidebar_drawer(window, cx);
+                }
+                false
+            }
+            ChatOpenRoute::Queued | ChatOpenRoute::Dropped => false,
+        }
+    }
+
+    /// A successful result replaces the temporary search surface with its chat.
+    fn finish_search_open(&mut self, chat_id: ChatId, window: &mut Window, cx: &mut Context<Self>) {
+        let from_drawer = self.frame.sidebar.pointer() == crate::ui::sidebar_reveal::Peek::Held;
+        self.close_sidebar_drawer(window, cx);
+        self.search_ui.global_return = Default::default();
         self.enter_chat_ui(chat_id, cx);
         self.restore_open_draft(window, cx);
         self.search_ui
             .input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        if from_drawer && !self.composer_available(self.pane_mode()) {
+            window.focus(&self.message_ui.history_focus, cx);
+        }
         cx.notify();
     }
 
-    pub(in crate::ui) fn sidebar_search_field(
-        &self,
-        story_stack: Option<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(in crate::ui) fn sidebar_search_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let story_width = self.story_compact_stack_width();
+        let action = if self.search_is_open() {
+            Some(
+                Button::new("search-clear")
+                    .icon(gpui_kit::assets::IconName::X)
+                    .ghost()
+                    .small()
+                    .tooltip(tr(keys::Q_CHAT_CLOSE_SEARCH))
+                    .accessibility_label(tr(keys::Q_CHAT_CLOSE_SEARCH))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_search_ui(window, cx);
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            story_width
+                .and_then(|width| self.story_compact_stack(width, cx))
+                .or_else(|| self.add_story_search_button(cx))
+        };
         div()
             .id("sidebar-search")
             .role(gpui_kit::Role::Group)
             .a11y_tag(quill::agent::ui_driver::redact::PART_SEARCH)
             .flex()
+            .flex_none()
             .items_center()
             .gap_2()
             .child(
@@ -530,6 +602,7 @@ impl QuillApp {
                     .test_support()
                     .key_context(crate::ui::chat_list_keys::CHAT_SEARCH_CONTEXT)
                     .flex_1()
+                    .min_w_0()
                     .on_click(cx.listener(|this, _, window, cx| {
                         if !this.search_is_open() {
                             this.open_search_ui(window, cx);
@@ -542,20 +615,16 @@ impl QuillApp {
                         self.chrome_metrics(),
                     )),
             )
-            .children(story_stack)
-            .when(self.search_is_open(), |this| {
-                this.child(
-                    Button::new("search-clear")
-                        .icon(gpui_kit::assets::IconName::X)
-                        .ghost()
-                        .small()
-                        .tooltip(tr(keys::Q_CHAT_CLOSE_SEARCH))
-                        .accessibility_label(tr(keys::Q_CHAT_CLOSE_SEARCH))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_search_ui(window, cx);
-                        })),
-                )
-            })
+            .child(
+                // Keep one lane for the Small icon button or the story stack.
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .min_w_6()
+                    .when_some(story_width, |slot, width| slot.w(width))
+                    .children(action),
+            )
     }
 
     /// The strip of tabs under the field and, once there is a query, the
@@ -709,9 +778,11 @@ impl QuillApp {
             .flex()
             .flex_col()
             .gap_0p5();
+        let failed = picker.failed();
         let rows: Vec<(MessageSender, String)> = picker
             .members()
             .iter()
+            .filter(|_| !failed)
             .map(|m| {
                 (
                     *m,
@@ -719,7 +790,7 @@ impl QuillApp {
                 )
             })
             .collect();
-        if rows.is_empty() {
+        if rows.is_empty() && !failed {
             let text = if picker.loading() {
                 tr(keys::Q_CHAT_LOADING_MEMBERS)
             } else {
@@ -773,7 +844,8 @@ impl QuillApp {
                             .truncate()
                             .text_sm()
                             .child(crate::ui::bidi_line::name_line(name)),
-                    ),
+                    )
+                    .test_support(),
             );
         }
         div()
@@ -786,6 +858,31 @@ impl QuillApp {
                     .font_semibold()
                     .child(tr(keys::Q_CHAT_SEARCH_MESSAGES_FROM_2)),
             )
+            .when(failed, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("chat-search-from-error")
+                                .role(Role::Status)
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(tr(keys::Q_CHAT_SEARCH_FAILED)),
+                        )
+                        .child(
+                            Button::new("chat-search-from-retry")
+                                .label(tr(keys::Q_CHAT_RETRY))
+                                .ghost()
+                                .small()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.retry_find_members(window, cx);
+                                })),
+                        ),
+                )
+            })
             .child(list.max_h(px(240.)).overflow_y_scroll())
     }
 }

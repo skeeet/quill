@@ -121,6 +121,7 @@ fn editor_with_sticker_file(
             id: file,
             size: 1,
             expected_size: 1,
+            remote_unique_id: String::new(),
             local: LocalFileState::from_parts(path, false, false, true, 1),
         });
     });

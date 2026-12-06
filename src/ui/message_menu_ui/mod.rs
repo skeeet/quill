@@ -174,10 +174,7 @@ fn local_media_path(
             .into_iter()
             .find_map(|size| session.file(size.file_id)?.usable_path().map(PathBuf::from));
     }
-    session
-        .file(target.file_id)?
-        .usable_path()
-        .map(PathBuf::from)
+    session.local_file_path(target.file_id).map(PathBuf::from)
 }
 
 impl QuillApp {
@@ -380,8 +377,8 @@ impl QuillApp {
                 Some((size.file_id, PathBuf::from(path)))
             });
         }
-        let path = session.file(target.file_id)?.usable_path()?;
-        Some((target.file_id, PathBuf::from(path)))
+        let path = session.local_file_path(target.file_id)?;
+        Some((target.file_id, path.to_path_buf()))
     }
 
     /// "Save As...": pick a place, then copy the downloaded file there.
@@ -404,7 +401,13 @@ impl QuillApp {
                 ))
             });
         let Some(target) = target else { return };
-        let Some((_, path)) = self.menu_media_local(chat_id, message_id) else {
+        let local = if target.kind == MediaKind::Document {
+            self.document_local_path_or_prune(target.file_id, cx)
+                .map(|path| (target.file_id, path))
+        } else {
+            self.menu_media_local(chat_id, message_id)
+        };
+        let Some((_, path)) = local else {
             // Start the download so a second try finds the file; a refused
             // send says so instead of promising one.
             let asked = self

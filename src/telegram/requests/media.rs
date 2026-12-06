@@ -75,6 +75,16 @@ pub fn cancel_download_file(extra: RequestId, file_id: FileId, only_if_pending: 
     .to_string()
 }
 
+/// `deleteFile` (TDLib 1.8.67): deletes a file from TDLib's local cache.
+pub fn delete_file(extra: RequestId, file_id: FileId) -> String {
+    json!({
+        "@type": "deleteFile",
+        "@extra": extra.as_extra(),
+        "file_id": file_id.0,
+    })
+    .to_string()
+}
+
 /// `addFileToDownloads` (TDLib 1.8.67, schema :14036-14040). Adds the file
 /// to the persistent download list (answer: `file`); pause/resume only
 /// exists for listed files (`toggleDownloadIsPaused`) — one-shot

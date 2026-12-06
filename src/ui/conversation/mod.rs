@@ -292,6 +292,7 @@ impl QuillApp {
         });
         let header = div()
             .id("conversation-header")
+            .debug_selector(|| "conversation-header".into())
             .px(px(self.density().header_inset_x))
             .py(px(self.density().header_inset_y))
             .map(|this| self.header_frame(this, cx))

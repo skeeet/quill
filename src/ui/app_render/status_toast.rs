@@ -8,8 +8,10 @@ use crate::ui::glass::{GlassRole, GlassSurface as _};
 use crate::ui::status_note::{NoteClick, NoteKind, StatusNote};
 use crate::ui::surface_reveal;
 use gpui_kit::TestSupportExt;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::live_region::LiveRegion;
 use quill::ids::ChatId;
+use quill::lang::{keys, tr};
 
 /// The pill's widest line, so a long failure wraps instead of stretching.
 const TOAST_MAX_WIDTH: f32 = 440.;
@@ -38,12 +40,19 @@ pub(super) fn viewer_toast_insets(bar: Pixels) -> ToastInsets {
     }
 }
 
+fn toast_action_focus(window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state("status-toast-action-focus", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
+}
+
 impl QuillApp {
     /// The toast on screen this frame, if any. Advances the queue's timers
-    /// and schedules the re-render for the next deadline; a paused (hovered)
-    /// toast has none, so it stays until the pointer leaves or it is
-    /// clicked away. Without a live session the footer line carries the
-    /// note instead, so nothing toasts.
+    /// and schedules the re-render for the next deadline. A toast has no
+    /// deadline while hovered or while its action holds keyboard focus in
+    /// the active window.
+    /// Without a live session the footer line carries the note instead.
     pub(super) fn status_toast_visible(&mut self, cx: &mut Context<Self>) -> Option<StatusNote> {
         // Any window's toast may drain it first: no window asked here.
         self.unasked(|this| this.drain_suggested_post_notes(cx));
@@ -68,6 +77,11 @@ impl QuillApp {
         if !self.demo_pins_toast() {
             self.connection.advance_toasts(now);
         }
+        self.schedule_status_toast_wake(now, cx);
+        self.connection.toasts.visible().cloned()
+    }
+
+    fn schedule_status_toast_wake(&mut self, now: std::time::Instant, cx: &mut Context<Self>) {
         if let Some(deadline) = self.connection.toasts.wanted_wake(now) {
             let task = self.spawn_screen(cx, async move |this, cx| {
                 cx.background_executor()
@@ -80,7 +94,20 @@ impl QuillApp {
             });
             self.connection.toasts.scheduled(deadline, task);
         }
-        self.connection.toasts.visible().cloned()
+    }
+
+    /// An inactive window can retain focus and skip drawing. Resume its toast
+    /// at deactivation, independently of any pointer hover still holding it.
+    pub(in crate::ui) fn status_toast_window_deactivated(
+        &mut self,
+        host: Option<ChatId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.connection.toasts.visible_host() == Some(host) {
+            let now = std::time::Instant::now();
+            self.connection.toasts.set_action_focused(false, now);
+            self.schedule_status_toast_wake(now, cx);
+        }
     }
 
     /// The toast `host`'s window shows this frame (`None`: the main
@@ -89,8 +116,22 @@ impl QuillApp {
     pub(in crate::ui) fn status_toast_in(
         &mut self,
         host: Option<ChatId>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<StatusNote> {
+        if self.connection.toasts.visible_host() == Some(host) {
+            let focused = window.is_window_active()
+                && !self.account.passcode.is_locked()
+                && self
+                    .connection
+                    .toasts
+                    .visible()
+                    .is_some_and(|note| !matches!(note.click(), NoteClick::Dismiss))
+                && toast_action_focus(window, cx).is_focused(window);
+            self.connection
+                .toasts
+                .set_action_focused(focused, std::time::Instant::now());
+        }
         let note = self
             .status_toast_visible(cx)
             .filter(|_| self.connection.toasts.visible_host() == Some(host));
@@ -129,13 +170,14 @@ impl QuillApp {
     pub(in crate::ui) fn chat_window_toast(
         &mut self,
         note: &StatusNote,
+        host: ChatId,
         in_body: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         if self.viewer.state.is_open() {
             let insets = self.toast_insets(window, cx);
-            return self.status_toast_layer(note, insets, cx);
+            return self.status_toast_layer(note, Some(host), insets, window, cx);
         }
         let insets = ToastInsets {
             left: px(0.),
@@ -143,14 +185,14 @@ impl QuillApp {
             bottom: px(TOAST_GAP),
         };
         if in_body {
-            return self.status_toast_layer(note, insets, cx);
+            return self.status_toast_layer(note, Some(host), insets, window, cx);
         }
         div()
             .absolute()
             .left_0()
             .right_0()
             .bottom(relative(1.))
-            .child(self.status_toast_layer(note, insets, cx))
+            .child(self.status_toast_layer(note, Some(host), insets, window, cx))
     }
 
     /// How far the toast sits above the window's bottom edge: clear of the
@@ -183,13 +225,14 @@ impl QuillApp {
     }
 
     /// The toast, centred over the conversation pane (`left` and `right`
-    /// are the space the other columns take). Hovering pauses its timer, a
-    /// click dismisses it. Its text is a live region, so a screen reader
-    /// reads each toast as it appears, a failure interrupting current speech.
+    /// are the space the other columns take). Hover or action focus pauses its
+    /// timer. The live region announces feedback and a separate button runs any action.
     pub(super) fn status_toast_layer(
         &self,
         note: &StatusNote,
+        host: Option<ChatId>,
         insets: ToastInsets,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let ToastInsets {
@@ -198,6 +241,28 @@ impl QuillApp {
             bottom,
         } = insets;
         let error = note.kind() == NoteKind::Error;
+        let current = self.connection.toasts.visible_host() == Some(host)
+            && self.connection.toasts.visible() == Some(note);
+        let label = match note.click() {
+            NoteClick::Dismiss => None,
+            NoteClick::Reveal(_) => Some(tr(keys::Q_MISC_SHOW_IN_FOLDER)),
+            NoteClick::UndoEmojiStatus(_) => Some(tr(keys::EMOJI_STATUS_UNDO)),
+        };
+        let action = label.map(|label| {
+            let focus = toast_action_focus(window, cx);
+            let button = Button::new("status-toast-action")
+                .label(label)
+                .ghost()
+                .small()
+                .disabled(!current)
+                .track_focus(&focus);
+            let note = note.clone();
+            button.on_click(cx.listener(move |this, _, window, cx| {
+                if this.complete_status_toast(&note, host, cx) && focus.is_focused(window) {
+                    window.focus_prev(cx);
+                }
+            }))
+        });
         // How far in the toast is (`status_toast_in`): it rises the last
         // `TOAST_RISE` px while it fades in.
         let shown = self.frame.surfaces.toast_shown.get();
@@ -214,10 +279,13 @@ impl QuillApp {
                 div()
                     .id("status-toast")
                     .test_support()
-                    // A click dismisses the toast and nothing under it (a
-                    // message, or the media viewer's backdrop).
+                    // The toast catches clicks before they reach the history or viewer.
                     .occlude()
-                    .cursor_pointer()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_2()
+                    .gap_y_1()
                     .max_w(px(TOAST_MAX_WIDTH))
                     .px_3()
                     .py_1p5()
@@ -238,12 +306,20 @@ impl QuillApp {
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         this.hover_status_toast(*hovered, cx);
                     }))
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_status_toast(cx)))
+                    .when(label.is_none() && current, |this| {
+                        let note = note.clone();
+                        this.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.complete_status_toast(&note, host, cx);
+                            }))
+                    })
                     .child({
                         let text = LiveRegion::new("status-toast-text", note.text().to_string())
+                            .min_w_0()
                             .line_clamp(TOAST_MAX_LINES);
                         if error { text.assertive() } else { text }
-                    }),
+                    })
+                    .children(action),
             )
     }
 
@@ -255,24 +331,29 @@ impl QuillApp {
         cx.notify();
     }
 
-    /// A click on the toast sends it away and brings the next one; a
-    /// "saved" toast first shows its file in the file manager, an emoji
-    /// status toast first undoes its change.
-    fn dismiss_status_toast(&mut self, cx: &mut Context<Self>) {
-        let click = self
-            .connection
-            .toasts
-            .visible()
-            .map(|note| note.click().clone());
+    /// Finish the toast shown in this window. An outgoing frame can
+    /// still be on screen after the next note takes its place.
+    fn complete_status_toast(
+        &mut self,
+        note: &StatusNote,
+        host: Option<ChatId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.connection.toasts.visible_host() != Some(host)
+            || self.connection.toasts.visible() != Some(note)
+        {
+            return false;
+        }
         self.connection
             .toasts
             .dismiss_by_click(std::time::Instant::now());
-        match click {
-            Some(NoteClick::Reveal(path)) => self.reveal_in_folder(&path, cx),
-            Some(NoteClick::UndoEmojiStatus(undo)) => self.undo_emoji_status(undo, cx),
-            Some(NoteClick::Dismiss) | None => {}
-        }
+        self.as_asked_by(host, |this| match note.click() {
+            NoteClick::Reveal(path) => this.reveal_in_folder(path, cx),
+            NoteClick::UndoEmojiStatus(undo) => this.undo_emoji_status(*undo, cx),
+            NoteClick::Dismiss => {}
+        });
         cx.notify();
+        true
     }
 
     /// Screenshot demos have no live connection, so no toast; with
@@ -334,5 +415,114 @@ mod tests {
         let plain = viewer_toast_insets(px(96.));
         let captioned = viewer_toast_insets(px(96. + 40. + 8.));
         assert_eq!(captioned.bottom - plain.bottom, px(48.));
+    }
+}
+
+#[cfg(all(test, feature = "demo-capture"))]
+mod focus_tests {
+    use super::{QuillApp, StatusNote, ToastInsets, pin_toasts_for_tests};
+    use crate::ui::screenshot_demo::ScreenshotDemo;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{
+        AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TestAppContext,
+        VisualTestContext, Window, div, px, size,
+    };
+
+    struct ToastWindow {
+        app: Entity<QuillApp>,
+    }
+
+    impl Render for ToastWindow {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let toast = self.app.update(cx, |app, cx| {
+                app.status_toast_in(None, window, cx).map(|note| {
+                    let insets = ToastInsets {
+                        left: px(0.),
+                        right: px(0.),
+                        bottom: px(16.),
+                    };
+                    app.status_toast_layer(&note, None, insets, window, cx)
+                })
+            });
+            div().size_full().children(toast)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_saved_toast_resumes_while_its_window_is_inactive(cx: &mut TestAppContext) {
+        pin_toasts_for_tests();
+        cx.update(gpui_kit::init);
+        let handle = cx.open_window(size(px(480.), px(260.)), |window, cx| {
+            let demo = ScreenshotDemo::named("ready-chats");
+            let app = cx.new(|cx| QuillApp::new_with_demo(window, cx, None, Some(demo)));
+            ToastWindow { app }
+        });
+        let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        assert!(
+            handle
+                .update(&mut vcx, |fixture, _, cx| {
+                    fixture.app.update(cx, |app, cx| {
+                        app.set_note(
+                            StatusNote::info("Saved to Downloads")
+                                .with_reveal(std::path::PathBuf::from("/path/to/clip.mp4")),
+                        );
+                        cx.notify();
+                    });
+                })
+                .is_ok()
+        );
+
+        let action_focus = vcx.update(|window, cx| {
+            assert!(window.is_window_active());
+            window.set_a11y_forced(true);
+            window.render_frame(cx);
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("status-toast-action").focused(), Some(true));
+            window.focused(cx)
+        });
+        let is_held = |vcx: &mut VisualTestContext| {
+            handle
+                .update(vcx, |fixture, _, cx| {
+                    fixture
+                        .app
+                        .read(cx)
+                        .connection
+                        .toasts
+                        .action_focus_holds_timer()
+                })
+                .is_ok_and(|held| held)
+        };
+        assert!(is_held(&mut vcx), "keyboard focus holds the active toast");
+
+        vcx.deactivate_window();
+        vcx.update(|window, _| {
+            assert!(!window.is_window_active());
+            assert!(
+                action_focus
+                    .as_ref()
+                    .is_some_and(|focus| focus.is_focused(window)),
+                "GPUI retains the inactive window's focused control"
+            );
+        });
+        assert!(
+            !is_held(&mut vcx),
+            "deactivation releases the keyboard pause"
+        );
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            !is_held(&mut vcx),
+            "an inactive frame leaves the timer running"
+        );
+
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            is_held(&mut vcx),
+            "returning focus can pause the timer again"
+        );
     }
 }

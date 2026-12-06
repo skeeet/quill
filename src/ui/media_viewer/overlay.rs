@@ -91,7 +91,10 @@ impl QuillApp {
             .map(|s| s.media.downloads.only(&item_files))
             .unwrap_or_default();
         let roots = self.media_display_roots();
-        let thumb_path = viewer_display_path(&item, &files, &roots);
+        let thumb_path = {
+            let saves = self.session().map(|s| &s.media.folder_saves);
+            viewer_display_path_or_saved(&item, &files, saves, &roots)
+        };
         // Timed media can't be saved, copied or forwarded (tdesktop hides
         // Save and Share for `ttlSeconds`); its countdown shows in the
         // header and as a ring.
@@ -158,8 +161,10 @@ impl QuillApp {
             // card; a picture file decodes through `image_decode` (HEIC, AVIF,
             // JPEG XL, colour profiles), falling back to the card.
             let file_card = self.viewer_file_card(&item, &files, &downloading);
-            let fallback_card = (item.kind == MediaViewerKind::ImageFile)
-                .then(|| files::FileCard::new(&item, &files, &downloading));
+            let fallback_card = (item.kind == MediaViewerKind::ImageFile).then(|| {
+                let saves = self.session().map(|s| &s.media.folder_saves);
+                files::FileCard::new(&item, &files, &downloading, saves)
+            });
             // An upright HDR picture file draws its HDR rendition (macOS).
             let hdr_frame = (file_card.is_none()
                 && item.kind == MediaViewerKind::ImageFile
@@ -365,10 +370,15 @@ impl QuillApp {
                             view.update(cx, |this, cx| this.viewer_pinch(event, origin, cx));
                         }
                     })
-                    .on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                         let pos = (f32::from(event.position.x), f32::from(event.position.y));
                         if let Some(view) = down_view.upgrade() {
                             view.update(cx, |this, cx| {
+                                if !window.default_prevented()
+                                    && let Some(focus) = this.viewer.controls.focus.as_ref()
+                                {
+                                    window.focus(&focus.canvas, cx);
+                                }
                                 this.viewer.pointer = Pointer::Panning(pos);
                                 cx.notify();
                             });
@@ -582,6 +592,7 @@ impl QuillApp {
         if part == ViewerPart::Inline {
             div()
                 .id("media-viewer-overlay")
+                .track_focus(&self.viewer_key_focus(window, cx))
                 .occlude()
                 .absolute()
                 .top_0()

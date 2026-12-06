@@ -700,3 +700,11 @@ polychrome flags divides the sample by its alpha.
   `yuv_surfaces`) leaves its own resources or nothing there, so a path
   drawn after a lens or a video frame (a text field's selection, a drawn
   shape) read no curves and painted nothing.
+
+- `clipboard.rs`, `platform.rs`: an image write also promises a 24-bit
+  `CF_DIB` (delayed rendering). The registered "PNG" format alone pastes
+  nowhere in most Windows apps. The hidden platform window owns the
+  clipboard and builds the bitmap (transparent pixels over white) only on
+  `WM_RENDERFORMAT`, so a copy decodes nothing on the UI thread unless an
+  app pastes it; `WM_RENDERALLFORMATS` renders it on quit and
+  `WM_DESTROYCLIPBOARD` drops it (`ClipboardRender::{Idle, Pending}`).

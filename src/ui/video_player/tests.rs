@@ -564,6 +564,9 @@ mod inline_windows;
 #[cfg(feature = "demo-capture")]
 mod viewer_windows;
 
+#[cfg(feature = "demo-capture")]
+mod viewer_keyboard;
+
 /// One press on a chat video downloads its clip and plays it in the viewer.
 #[cfg(feature = "demo-capture")]
 mod viewer_autoplay;
@@ -744,6 +747,12 @@ mod viewer {
         );
         assert!(!calls.iter().any(|c| c.starts_with("play")), "{calls:?}");
 
+        vcx.simulate_keystrokes("enter");
+        assert_eq!(state(vcx), (true, false), "Enter resumes from canvas focus");
+        vcx.simulate_keystrokes("enter");
+        assert_eq!(state(vcx), (false, false), "Enter pauses from canvas focus");
+        script.borrow_mut().calls.clear();
+
         // Paused: `.` and `,` step one frame.
         vcx.simulate_keystrokes(". ,");
         let calls = std::mem::take(&mut script.borrow_mut().calls);
@@ -803,8 +812,8 @@ mod viewer {
         );
     }
 
-    /// Space with nothing focused focuses the viewer's key probe (so the
-    /// release has a path); closing the viewer lets that focus go.
+    /// Space with nothing focused reclaims the canvas so the release
+    /// has a path. Closing the viewer restores the original focus.
     #[gpui_kit::test]
     fn the_key_probe_lets_go_when_the_viewer_closes(cx: &mut TestAppContext) {
         let script = Rc::new(RefCell::new(Script {
@@ -815,7 +824,13 @@ mod viewer {
         let vcx = &mut vcx;
         vcx.update(|window, cx| window.blur(cx));
         vcx.simulate_keystrokes("space");
-        let probe = app.read_with(vcx, |app, _| app.viewer.controls.focus.clone());
+        let probe = app.read_with(vcx, |app, _| {
+            app.viewer
+                .controls
+                .focus
+                .as_ref()
+                .map(|focus| focus.canvas.clone())
+        });
         let focused = vcx.update(|window, cx| window.focused(cx));
         assert!(probe.is_some() && focused == probe, "the probe took focus");
         drop(probe);
@@ -823,7 +838,8 @@ mod viewer {
         app.update_in(vcx, |app, _, cx| app.close_media_viewer(cx));
         settle(vcx);
         assert!(app.read_with(vcx, |app, _| app.viewer.controls.focus.is_none()));
-        assert_eq!(vcx.update(|window, cx| window.focused(cx)), None);
+        let previous = app.read_with(vcx, gpui_kit::Focusable::focus_handle);
+        assert!(vcx.update(|window, _| previous.is_focused(window)));
     }
 
     /// A clip under a second: the slider's range is one second, which must

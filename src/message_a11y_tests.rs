@@ -123,6 +123,7 @@ fn a_file_reads_its_kind_state_name_and_size() {
             id,
             size: 3 * 1024 * 1024 / 2,
             expected_size: 0,
+            remote_unique_id: String::new(),
             local: LocalFileState::from_parts("/tmp/report.pdf", true, false, true, 0),
         })
     };

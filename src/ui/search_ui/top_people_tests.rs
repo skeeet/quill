@@ -127,6 +127,36 @@ fn enter_opens_the_chat_of_the_selected_tile(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn enter_in_empty_search_prefers_recent_chats_to_unselected_tiles(cx: &mut TestAppContext) {
+    let recent = ChatId(12);
+    for expected in [Some(recent), None] {
+        let (app, mut vcx) = open(cx);
+        let opened =
+            |app: &QuillApp, _: &gpui_kit::App| app.session().and_then(|s| s.open_chat_id());
+        let initial = app.read_with(&vcx, opened);
+        assert_ne!(initial, Some(recent));
+        app.update(&mut vcx, |app, cx| {
+            let session = app.demo_session.as_mut().expect("seeded session");
+            session
+                .search
+                .search
+                .accept_chats(expected.into_iter().collect(), false);
+            app.notify_sidebar(cx);
+            cx.notify();
+        });
+        frames(&mut vcx);
+        assert!(!strip(&app, &mut vcx).is_empty());
+        assert_eq!(selected(&app, &mut vcx), None);
+        press(&mut vcx, "enter");
+        assert_eq!(app.read_with(&vcx, opened), expected.or(initial));
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.search_is_open()),
+            expected.is_none()
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn left_and_right_keep_the_caret_once_text_is_typed(cx: &mut TestAppContext) {
     let (app, mut vcx) = open(cx);
     let vcx = &mut vcx;

@@ -281,6 +281,7 @@ fn chat_info_toggle(
             if open {
                 this.dismiss_header_info(window, cx);
             } else {
+                window.focus(&this.history.chat_info_trigger, cx);
                 this.open_info_panel_target(target, window, cx);
             }
         }))

@@ -145,28 +145,18 @@ impl QuillApp {
                     .child(self.calls_list(cx)),
             );
         }
-        // Searching spans every chat: the folder tabs step aside.
-        if !self.search_is_open() {
-            list = list.children(self.suggestion_card(cx));
-            list = list.child(self.folder_tabs_with_community_banner(cx));
-            // A shared folder whose owner added chats.
-            list = list.children(self.folder_new_chats_bar(cx));
-        }
-        // Stories strip: its tiles, and the collapsed stack that takes its
-        // place beside the search field once the list scrolls the strip
-        // away.
+        // Search belongs to the fixed header. Its results replace the
+        // folder controls and rows below it without moving the field.
         self.refresh_story_tiles();
         self.follow_story_pull(cx);
-        let story_stack = if self.search_is_open() {
-            None
-        } else {
-            self.story_compact_stack(cx)
-                .or_else(|| self.add_story_search_button(cx))
-        };
-        list = list.child(self.sidebar_search_field(story_stack, cx));
+        list = list.child(self.sidebar_search_field(cx));
         if self.search_is_open() {
             return list.child(self.search_results(focus_visible, window, cx));
         }
+        list = list
+            .children(self.suggestion_card(cx))
+            .child(self.folder_tabs_with_community_banner(cx))
+            .children(self.folder_new_chats_bar(cx));
         self.sidebar_chats(list, focus_visible, window, cx)
     }
 

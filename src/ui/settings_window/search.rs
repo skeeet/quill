@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::lang::{english, keys, tr, tr_with};
 use quill::settings_catalog::{self, Hit, Platforms, RecentSearches, SearchContext, Target};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
 pub(in crate::ui) struct SettingsSearch {
@@ -22,6 +23,8 @@ pub(in crate::ui) struct SettingsSearch {
     /// The highlighted result (or recent pick) of the search the field's
     /// text asks for; a new search starts at the first.
     selected: usize,
+    scroll: ScrollHandle,
+    reveal_selected: Rc<Cell<Option<usize>>>,
 }
 
 /// What the results area lists.
@@ -35,7 +38,13 @@ impl SettingsSearch {
     /// makes a new, empty one (`settings_search_input`).
     pub(super) fn close(&mut self) {
         self.input = None;
+        self.reset_selection();
+    }
+
+    fn reset_selection(&mut self) {
         self.selected = 0;
+        self.reveal_selected.set(None);
+        self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     /// The highlighted row.
@@ -83,7 +92,7 @@ impl QuillApp {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    this.settings.search.selected = 0;
+                    this.settings.search.reset_selection();
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.open_selected_search(window, cx),
@@ -160,6 +169,10 @@ impl QuillApp {
         } else {
             (selected + len - 1) % len
         };
+        self.settings
+            .search
+            .reveal_selected
+            .set(Some(self.settings.search.selected));
         cx.notify();
     }
 
@@ -212,12 +225,12 @@ impl QuillApp {
         if let Some(input) = self.settings.search.input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.settings.search.selected = 0;
+        self.settings.search.reset_selection();
         window.focus(&self.settings.focus, cx);
         cx.notify();
     }
 
-    /// ⌘F / Ctrl+F, or a letter typed anywhere in Settings.
+    /// Focus the search field and optionally start typing.
     pub(super) fn focus_settings_search(
         &mut self,
         typed: Option<&str>,
@@ -228,10 +241,33 @@ impl QuillApp {
         if let Some(text) = typed {
             let value = format!("{}{text}", self.settings.search.query(cx));
             input.update(cx, |input, cx| input.set_value(value, window, cx));
-            self.settings.search.selected = 0;
+            self.settings.search.reset_selection();
         }
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
+    }
+
+    /// Find and Quick Switch belong to the visible Settings window,
+    /// including when focus is on a control outside its subtree.
+    pub(in crate::ui) fn settings_search_shortcut(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.windows.in_window() || !self.settings.open() {
+            return false;
+        }
+        if self.settings_search_keys_available(window, cx) {
+            self.focus_settings_search(None, window, cx);
+        }
+        true
+    }
+
+    fn settings_search_keys_available(&self, window: &mut Window, cx: &mut App) -> bool {
+        !self.account.passcode.is_locked()
+            && !window.has_active_dialog(cx)
+            && self.preferences.keybinding.waiting().is_none()
+            && self.topmost_esc_layer(window, cx).is_none()
     }
 
     /// The field, for the sidebar header (made by `settings_search_input`).
@@ -255,38 +291,25 @@ impl QuillApp {
         )
     }
 
-    /// Keys while Settings has focus: ⌘F / Ctrl+F and typing start a search;
-    /// in the field ↑↓ choose and Esc clears. `true` when handled.
+    /// Typing starts a search from the Settings surface. Up and Down select
+    /// results while the field has focus.
     pub(super) fn settings_search_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if window.has_active_dialog(cx)
-            || self.preferences.keybinding.waiting().is_some()
-            || self.topmost_esc_layer().is_some()
-        {
+        if !self.settings_search_keys_available(window, cx) {
             return false;
         }
         let keystroke = &event.keystroke;
         let mods = keystroke.modifiers;
-        if keystroke.key == "f" && mods.secondary(cx) && !mods.shift && !mods.alt {
-            self.focus_settings_search(None, window, cx);
-            return true;
-        }
         if self.search_field_focused(window, cx) {
-            return match keystroke.key.as_str() {
-                "up" | "down" if !mods.modified() => {
-                    self.move_search_selection(keystroke.key == "down", cx);
-                    true
-                }
-                "escape" => {
-                    self.clear_settings_search(window, cx);
-                    true
-                }
-                _ => false,
-            };
+            if matches!(keystroke.key.as_str(), "up" | "down") && !mods.modified() {
+                self.move_search_selection(keystroke.key == "down", cx);
+                return true;
+            }
+            return false;
         }
         // Typing with nothing else focused starts a search.
         let typed = keystroke
@@ -344,6 +367,7 @@ impl QuillApp {
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.settings.search.scroll)
             .child(
                 div()
                     .flex()
@@ -396,6 +420,25 @@ impl QuillApp {
             .w_full()
             .rounded(cx.theme().radius)
             .when(selected, |this| this.bg(cx.theme().secondary))
+            .when(
+                self.settings.search.reveal_selected.get() == Some(ix),
+                |this| {
+                    let scroll = self.settings.search.scroll.clone();
+                    let reveal = Rc::clone(&self.settings.search.reveal_selected);
+                    this.on_prepaint(move |row, window, _| {
+                        let scroll = scroll.clone();
+                        let reveal = Rc::clone(&reveal);
+                        window.on_next_frame(move |window, _| {
+                            if reveal.get() == Some(ix) {
+                                reveal.set(None);
+                                if super::arrival::reveal_search_hit(&scroll, row) {
+                                    window.refresh();
+                                }
+                            }
+                        });
+                    })
+                },
+            )
             .child(
                 Button::new(("settings-search-hit", ix))
                     .ghost()

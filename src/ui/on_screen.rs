@@ -353,6 +353,7 @@ impl OnScreen {
                 search_input,
                 chat_search_input,
                 member_search_input,
+                cx.focus_handle(),
             ),
             sticker_box: super::sticker_set_box::state::StickerSetBoxUi::new(window, cx),
             share: super::share_state::ShareUi::new(window, cx, forward_search_input),

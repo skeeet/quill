@@ -87,12 +87,24 @@ pub(crate) struct VideoControlsState {
     /// The view the controller was last drawn in (the cached viewer slice,
     /// or a chat window), so a hover redraws only that view.
     pub(crate) panel_view: Option<EntityId>,
-    /// Focused while Space is held with nothing else focused, so the
-    /// key-up reaches the window's listeners.
-    pub(crate) focus: Option<FocusHandle>,
+    /// The canvas and the underlying focus to restore when the viewer closes.
+    pub(crate) focus: Option<ViewerKeyFocus>,
     /// The waiting spinner's delay, for chat windows (the main window's
     /// video layer keeps its own).
     pub(crate) waiting: WaitingGate,
+}
+
+pub(crate) struct ViewerKeyFocus {
+    pub(crate) canvas: FocusHandle,
+    pub(crate) foreground: FocusHandle,
+    pub(crate) return_to: Option<gpui_kit::WeakFocusHandle>,
+    pub(crate) _controls_focus: [gpui_kit::Subscription; 4],
+}
+
+impl ViewerKeyFocus {
+    pub(crate) fn controls_focused(&self, window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
+        !self.canvas.is_focused(window) && self.canvas.contains_focused(window, cx)
+    }
 }
 
 /// The slider whose thumb is held: none, the seek thumb (with the position

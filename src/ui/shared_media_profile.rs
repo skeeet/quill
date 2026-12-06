@@ -62,8 +62,30 @@ impl QuillApp {
     ) {
         if let Some(live) = self.live.as_mut()
             && live.driver.fetch_more_shared_media(tab).is_err()
+            && (matches!(tab, SharedMediaTab::Gifts | SharedMediaTab::Stories)
+                || live
+                    .driver
+                    .session
+                    .media
+                    .shared_media
+                    .tab_at(tab)
+                    .is_none_or(|state| state.more_error().is_none()))
         {
             self.set_note(StatusNote::error(tr(keys::Q_OPS_COULD_NOT_LOAD_MORE)));
+        }
+        #[cfg(all(test, feature = "demo-capture"))]
+        if self.live.is_none()
+            && let Some(session) = self.demo_session.as_mut()
+            && session.media.shared_media.more_from(tab).is_some()
+        {
+            let chat = session.media.shared_media.chat_id();
+            let request = session.request(
+                quill::state::RequestPurpose::Media(
+                    quill::state::MediaPurpose::GetSharedMediaMore { tab },
+                ),
+                chat,
+            );
+            session.media.shared_media.begin_fetch_more(tab, request);
         }
         cx.notify();
     }
@@ -510,17 +532,12 @@ impl QuillApp {
                     .border_color(cx.theme().border)
                     .child(div().font_semibold().child(title))
                     .child(
-                        div()
-                            .id("playlist-close")
-                            .role(gpui_kit::Role::Button)
-                            .aria_label(tr(keys::Q_OPS_CLOSE_PLAYLIST))
-                            .tab_index(0)
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("✕")
+                        Button::new("playlist-close")
+                            .track_focus(&self.frame.panel_overlay.media_close)
+                            .accessibility_label(tr(keys::Q_OPS_CLOSE_PLAYLIST))
+                            .icon(IconName::X)
+                            .ghost()
+                            .tooltip(tr(keys::Q_OPS_CLOSE_PLAYLIST))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.close_playlist_ui(cx);
                             })),

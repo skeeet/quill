@@ -7,15 +7,27 @@ use crate::ui::screenshot_demo::ScreenshotDemo;
 use crate::ui::shell::QuillShell;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    AppContext, Entity, Focusable, ScrollDelta, TestAppContext, VisualTestContext, point, px, size,
+};
 use quill::ids::MessageId;
+use quill::layout_style::LayoutStyle;
 
 fn new_app(cx: &mut TestAppContext) -> (Entity<QuillApp>, VisualTestContext) {
+    open_at(cx, 1100., 700., None)
+}
+
+fn open_at(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+    layout: Option<LayoutStyle>,
+) -> (Entity<QuillApp>, VisualTestContext) {
     cx.update(gpui_kit::init);
     cx.update(bind_keys);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot_in = slot.clone();
-    let handle = cx.open_window(size(px(1100.), px(700.)), move |window, cx| {
+    let handle = cx.open_window(size(px(width), px(height)), move |window, cx| {
         let view = cx.new(|cx| {
             QuillApp::new_with_demo(window, cx, None, Some(ScreenshotDemo::named("ready-chats")))
         });
@@ -27,6 +39,12 @@ fn new_app(cx: &mut TestAppContext) -> (Entity<QuillApp>, VisualTestContext) {
     });
     let app: Entity<QuillApp> = slot.borrow().clone().unwrap();
     let mut vcx = VisualTestContext::from_window(handle.into(), cx);
+    if let Some(layout) = layout {
+        app.update(&mut vcx, |app, cx| {
+            app.frame.sidebar.pin();
+            app.set_appearance(cx, |appearance| appearance.layout = layout);
+        });
+    }
     frames(&mut vcx);
     (app, vcx)
 }
@@ -96,7 +114,9 @@ fn picking_a_hit_folds_the_list_and_keeps_the_bar(cx: &mut TestAppContext) {
     let (app, mut cx) = new_app(cx);
     search(&app, &mut cx);
     let second = hit(&app, &mut cx, 1);
-    app.update(&mut cx, |app, cx| app.jump_chat_search_message(second, cx));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.jump_chat_search_message(second, window, cx);
+    });
     frames(&mut cx);
     assert!(!list_shown(&app, &mut cx));
     assert!(search_open(&app, &mut cx));
@@ -174,6 +194,107 @@ fn seed_pin_history(
         }
         cx.notify();
     });
+}
+
+#[gpui_kit::test]
+fn many_find_hits_scroll_without_covering_history(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-find-hit-viewport");
+    for layout in [LayoutStyle::Classic, LayoutStyle::Floating] {
+        let (app, mut cx) = open_at(cx, 800., 600., Some(layout));
+        let chat = quill::ids::ChatId(11);
+        seed_pin_history(&app, &mut cx, chat, 701..=740);
+        frames(&mut cx);
+        click(&mut cx, "chat-find");
+        cx.update(|window, cx| window.input("Dispatch note", cx));
+        frames(&mut cx);
+
+        assert_eq!(
+            app.read_with(&cx, |app, _| app
+                .session()
+                .map(|session| { session.search.chat_search.hits().len() })),
+            Some(40)
+        );
+        let readable = app
+            .read_with(&cx, |app, _| {
+                app.history.viewport.get().map(|view| view.readable)
+            })
+            .expect("the conversation has a history viewport");
+        let pane = cx
+            .debug_bounds("conversation-slot")
+            .expect("conversation pane");
+        let hits = cx.update(|window, _| window.find("chat-search-hits").bounds());
+        assert!(hits.size.height > px(0.));
+        assert!(
+            hits.size.height <= pane.size.height * 0.2 + px(1.),
+            "{layout:?}: {hits:?}"
+        );
+        assert!(readable.size.height >= px(120.), "{layout:?}: {readable:?}");
+        assert!(
+            hits.bottom() <= readable.top(),
+            "{layout:?}: {hits:?}, {readable:?}"
+        );
+
+        let history_top = |cx: &VisualTestContext| {
+            app.read_with(cx, |app, cx| {
+                app.history.scroller.read(cx).logical_scroll_top()
+            })
+        };
+        let before = history_top(&cx);
+        let late_id = ("chat-search-hit", 701u64);
+        assert!(!cx.update(|window, _| window.find(late_id).visible()));
+        cx.update(|window, cx| {
+            window.scroll(
+                "chat-search-hits",
+                ScrollDelta::Pixels(point(px(0.), px(-2400.))),
+                cx,
+            );
+        });
+        frames(&mut cx);
+        assert_eq!(history_top(&cx), before, "{layout:?}: Find owns its scroll");
+        cx.update(|window, cx| {
+            assert!(window.find("chat-search-field").visible());
+            assert!(window.find("chat-search-position").visible());
+            assert!(window.find("chat-search-from").visible());
+            assert!(window.find("chat-search-close").visible());
+            let late_hit = window.find(late_id);
+            assert!(late_hit.visible(), "{layout:?}: {late_hit:?}");
+
+            window.click(late_id, cx);
+        });
+        frames(&mut cx);
+        assert!(!list_shown(&app, &mut cx));
+        assert!(cx.update(|window, cx| {
+            app.read(cx)
+                .search_ui
+                .chat_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        }));
+        assert_eq!(
+            app.read_with(&cx, |app, _| app
+                .session()
+                .map(|session| { session.search.chat_search.position_label() }))
+                .as_deref(),
+            Some("40 of 40")
+        );
+
+        click(&mut cx, "chat-search-position");
+        cx.simulate_resize(size(px(800.), px(480.)));
+        frames(&mut cx);
+        let smaller_hits = cx.update(|window, _| window.find("chat-search-hits").bounds());
+        assert!(smaller_hits.size.height < hits.size.height);
+        click(&mut cx, "chat-search-field");
+        escape(&mut cx);
+        assert!(!list_shown(&app, &mut cx));
+        assert!(search_open(&app, &mut cx));
+        escape(&mut cx);
+        assert!(!search_open(&app, &mut cx));
+        assert_eq!(
+            cx.update(|window, _| window.find("chat-find").focused()),
+            Some(true)
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -329,4 +450,84 @@ fn pin_and_search_handoff_stays_with_its_window_and_account(cx: &mut TestAppCont
     assert!(!main.windows().contains(&other_window));
     assert!(!pins_visible(&mut main));
     assert!(!search_open(&app, &mut main));
+}
+
+#[path = "chat_search_list_tests/sidebar_search_geometry_tests.rs"]
+mod sidebar_search_geometry;
+
+#[path = "chat_search_list_tests/global_escape_tests.rs"]
+mod global_escape_tests;
+
+#[path = "chat_search_list_tests/drawer_results_tests.rs"]
+mod drawer_results;
+
+#[gpui_kit::test]
+fn a_failed_first_find_retry_keeps_the_typed_query(cx: &mut TestAppContext) {
+    use quill::state::{ChatSearchPhase, SearchStateView};
+
+    let (app, mut vcx) = new_app(cx);
+    click(&mut vcx, "chat-find");
+    vcx.update(|window, cx| window.input("injected", cx));
+    frames(&mut vcx);
+    app.update(&mut vcx, |app, cx| {
+        let session = app.demo_session.as_mut().expect("local conversation");
+        let query = session.search.chat_search.query().to_owned();
+        session.search.chat_search.begin_query(&query);
+        let search = session.search.chat_search.open_mut().expect("Find is open");
+        search.phase = ChatSearchPhase::Failed;
+        cx.notify();
+    });
+    frames(&mut vcx);
+    click(&mut vcx, "chat-search-retry");
+    assert!(app.read_with(&vcx, |app, cx| {
+        let session = app.session().expect("local conversation");
+        let search = &session.search.chat_search;
+        search.status() == SearchStateView::Ready
+            && search.query() == "injected"
+            && app.search_ui.chat_input.read(cx).value() == "injected"
+    }));
+    assert!(vcx.update(|window, cx| {
+        app.read(cx)
+            .search_ui
+            .chat_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }));
+}
+
+#[gpui_kit::test]
+fn a_failed_from_query_shows_retry_without_previous_members(cx: &mut TestAppContext) {
+    use quill::state::{FromPicker, fetch::Fetch};
+    use quill::telegram::envelope::MessageSender;
+
+    let (app, mut vcx) = new_app(cx);
+    click(&mut vcx, "chat-find");
+    app.update(&mut vcx, |app, cx| {
+        let session = app.demo_session.as_mut().expect("local conversation");
+        session.search.chat_search.set_from_picker(Some(FromPicker {
+            query: "ada".into(),
+            members: Fetch::Ready(vec![MessageSender::User { user_id: 5 }]),
+        }));
+        cx.notify();
+    });
+    frames(&mut vcx);
+    let old_row = ("chat-search-from", 5u64);
+    assert!(vcx.update(|window, _| window.find(old_row).visible()));
+    app.update(&mut vcx, |app, cx| {
+        let session = app.demo_session.as_mut().expect("local conversation");
+        session.search.chat_search.set_from_picker(Some(FromPicker {
+            query: "ada".into(),
+            members: Fetch::Failed {
+                error: "test refusal".into(),
+                stale: Some(vec![MessageSender::User { user_id: 5 }]),
+            },
+        }));
+        cx.notify();
+    });
+    frames(&mut vcx);
+    assert!(vcx.update(|window, _| {
+        window.find("chat-search-from-retry").visible()
+            && window.try_find(old_row).is_none_or(|row| !row.visible())
+    }));
 }

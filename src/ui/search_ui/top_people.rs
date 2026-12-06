@@ -255,15 +255,20 @@ impl QuillApp {
                 self.top_tile(person, title, single, menu_target, cx)
             })
             .collect();
-        let tile_rows: Vec<SearchRow> = people
+        let tile_rows = people
             .iter()
-            .map(|person| SearchRow::Top(person.chat_id))
+            .enumerate()
+            .map(|(index, person)| (index, SearchRow::Top(person.chat_id)))
             .collect();
         let as_grid = expanded || progress > 0.;
         let body = if as_grid {
             let scrolled = f32::from(self.search_ui.top_scroll.offset().x).min(0.);
             div()
-                .on_children_prepainted(self.chat_list.keys.tiles_bounds_recorder(tile_rows))
+                .on_children_prepainted(
+                    self.chat_list
+                        .keys
+                        .indexed_search_bounds_recorder(tile_rows),
+                )
                 .id("search-frequent-grid")
                 .flex()
                 .flex_wrap()
@@ -274,7 +279,11 @@ impl QuillApp {
                 .into_any_element()
         } else {
             div()
-                .on_children_prepainted(self.chat_list.keys.tiles_bounds_recorder(tile_rows))
+                .on_children_prepainted(
+                    self.chat_list
+                        .keys
+                        .indexed_search_bounds_recorder(tile_rows),
+                )
                 .id("search-frequent-row")
                 .flex()
                 .items_start()

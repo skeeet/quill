@@ -1086,3 +1086,105 @@ fn a_refused_saved_pause_search_backs_off() {
     };
     assert_eq!(second, first * 2);
 }
+
+#[test]
+fn delete_cached_file_releases_tdlib_cache_while_keeping_saved_copy_ready() {
+    let store = MemorySecretStore::new();
+    let (dir, prepared) = prepared_tmp(&store);
+    let dl_dir = dir.join("Downloads");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    let saved_file = dl_dir.join("report.pdf");
+    std::fs::write(&saved_file, b"pdf-bytes").unwrap();
+
+    let sink: Arc<dyn DiagnosticSink> = Arc::new(MemorySink::new());
+    let recorder = Arc::new(RecordingSender::new());
+    let session = Session::new(AccountKey::primary(), sink.clone());
+    let mut driver = ConnectDriver::new(session, recorder.clone(), test_credentials(), prepared);
+    let seq = AtomicU64::new(0);
+    let ingest = |driver: &mut ConnectDriver<Arc<RecordingSender>>, json: &str| {
+        driver
+            .ingest(copy_and_parse(json, &seq, &sink).unwrap())
+            .unwrap();
+    };
+    ingest(
+        &mut driver,
+        r#"{"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateReady"}}"#,
+    );
+
+    driver
+        .download_user_file_to(
+            FileId(42),
+            Some((ChatId(7), 99)),
+            crate::state::SaveTarget::Folder {
+                dir: dl_dir.clone(),
+                name: "report.pdf".to_string(),
+            },
+        )
+        .unwrap();
+    ingest(
+        &mut driver,
+        r#"{"@type":"updateFile","file":{"@type":"file","id":42,"size":9,"expected_size":9,"local":{"@type":"localFile","path":"/td/documents/report.pdf","can_be_downloaded":true,"can_be_deleted":true,"is_downloading_active":false,"is_downloading_completed":true,"download_offset":0,"downloaded_prefix_size":0,"downloaded_size":9},"remote":{"@type":"remoteFile","id":"r42","unique_id":"rem-doc-42","is_uploading_active":false,"is_uploading_completed":true,"uploaded_size":9}}}"#,
+    );
+    let due = driver.session.media.folder_saves.take_due();
+    assert_eq!(due.len(), 1);
+
+    let remote = driver
+        .session
+        .file(FileId(42))
+        .unwrap()
+        .remote_unique_id
+        .clone();
+    driver
+        .session
+        .media
+        .folder_saves
+        .note_saved(42, &remote, saved_file.clone());
+    let snapshot = driver.session.media.folder_saves.saved_by_remote_snapshot();
+    crate::state::save_saved_documents(driver.account_root(), &snapshot).unwrap();
+    driver.delete_cached_file(FileId(42)).unwrap();
+
+    let sent = recorder.snapshot();
+    let delete_req: Value = serde_json::from_str(sent.last().unwrap()).unwrap();
+    assert_eq!(delete_req["@type"], "deleteFile");
+    assert_eq!(delete_req["file_id"], 42);
+
+    // TDLib clears its local cache path after `deleteFile`.
+    ingest(
+        &mut driver,
+        r#"{"@type":"updateFile","file":{"@type":"file","id":42,"size":9,"expected_size":9,"local":{"@type":"localFile","path":"","can_be_downloaded":true,"can_be_deleted":false,"is_downloading_active":false,"is_downloading_completed":false,"download_offset":0,"downloaded_prefix_size":0,"downloaded_size":0},"remote":{"@type":"remoteFile","id":"r42","unique_id":"rem-doc-42","is_uploading_active":false,"is_uploading_completed":true,"uploaded_size":9}}}"#,
+    );
+    assert!(driver.session.has_local_file(FileId(42)));
+    assert_eq!(
+        driver.session.local_file_path(FileId(42)),
+        Some(saved_file.as_path())
+    );
+    let recent: Vec<i32> = driver
+        .session
+        .media
+        .downloads
+        .recent_with_saves(
+            &driver.session.media.files,
+            &driver.session.media.folder_saves,
+        )
+        .collect();
+    assert_eq!(recent, vec![42]);
+
+    // After restart (session closed -> fresh TDLib file_id 99), `saved_documents.json`
+    // restores recognition via `remote_unique_id`.
+    driver.session.media.folder_saves.clear();
+    assert!(!driver.session.has_local_file(FileId(99)));
+    driver
+        .session
+        .media
+        .folder_saves
+        .set_saved_by_remote(crate::state::load_saved_documents(driver.account_root()));
+    ingest(
+        &mut driver,
+        r#"{"@type":"updateFile","file":{"@type":"file","id":99,"size":9,"expected_size":9,"local":{"@type":"localFile","path":"","can_be_downloaded":true,"can_be_deleted":false,"is_downloading_active":false,"is_downloading_completed":false,"download_offset":0,"downloaded_prefix_size":0,"downloaded_size":0},"remote":{"@type":"remoteFile","id":"r42","unique_id":"rem-doc-42","is_uploading_active":false,"is_uploading_completed":true,"uploaded_size":9}}}"#,
+    );
+    assert_eq!(
+        driver.session.local_file_path(FileId(99)),
+        Some(saved_file.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

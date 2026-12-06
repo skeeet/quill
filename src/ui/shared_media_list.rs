@@ -16,7 +16,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use quill::ids::{ChatId, MessageId};
 use quill::lang::{keys, tr, tr_with};
-use quill::state::{SharedMediaAction, SharedMediaTab, calendar_media, month_sections};
+use quill::state::{
+    SharedMediaAction, SharedMediaTab, SharedMediaTabState, calendar_media, month_sections,
+};
 use quill::text::LinkTarget;
 
 impl QuillApp {
@@ -75,6 +77,12 @@ impl QuillApp {
             } else {
                 index as u64
             };
+            let lines = self.shared_media_row_lines(item);
+            let name = lines
+                .as_ref()
+                .map(|lines| lines.title.as_str())
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or(item.label.as_str());
             let row = div()
                 .id(("shared-media-item", item_ix))
                 .debug_selector(move || format!("shared-media-item-{item_ix}"))
@@ -84,18 +92,11 @@ impl QuillApp {
                 .px_3()
                 .py_2()
                 .role(gpui_kit::Role::Button)
-                .aria_label(if is_message {
-                    tr_with(
-                        keys::Q_OPS_OPEN_SHARED_MEDIA_MESSAGE,
-                        &[("0", &message_id.0.to_string())],
-                    )
-                } else {
-                    item.label.clone()
-                })
+                .aria_label(name.to_owned())
                 .tab_index(0)
                 .cursor_pointer()
                 .pressable(cx.theme())
-                .child(match self.shared_media_row_lines(item) {
+                .child(match lines {
                     Some(lines) => self.shared_media_row_body(item, lines, cx),
                     None => div()
                         .flex()
@@ -151,35 +152,68 @@ impl QuillApp {
                             ),
                         ))
                     })
+                    .test_support()
                     .context_menu(self.shared_media_context_menu(item, cx))
                     .into_any_element()
             } else {
-                row.into_any_element()
+                row.test_support().into_any_element()
             });
         }
+        list.children(self.shared_media_pagination_status(tab, state, cx))
+            .on_scroll(watch_scroll(cx, Self::shared_media_more))
+            .into_any_element()
+    }
+
+    /// Keep recovery next to the loaded items, for both lists and grids.
+    pub(super) fn shared_media_pagination_status(
+        &self,
+        tab: SharedMediaTab,
+        state: &SharedMediaTabState,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if state.loading_more() {
-            list = list.child(loading_row(
-                ("shared-media-loading", tab.index() as u64),
-                cx,
-            ));
-        } else if let Some(error) = state.more_error() {
-            list = list.child(
+            return Some(
                 div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .py_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(error.to_string()),
-                    )
-                    .child(self.shared_media_load_more(tab, cx)),
+                    .debug_selector(|| "shared-media-older-page-loading".into())
+                    .child(loading_row(
+                        ("shared-media-loading", tab.index() as u64),
+                        cx,
+                    ))
+                    .into_any_element(),
             );
         }
-        list.on_scroll(watch_scroll(cx, Self::shared_media_more))
-            .into_any_element()
+        let error = state.more_error()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .px_2()
+                .child(
+                    div()
+                        .id(("shared-media-pagination-error", tab.index() as u64))
+                        .text_xs()
+                        .text_center()
+                        .line_clamp(2)
+                        .text_color(cx.theme().muted_foreground)
+                        .role(Role::Status)
+                        .aria_label(error.to_owned())
+                        .child(error.to_owned()),
+                )
+                .child(
+                    Button::new(("shared-media-retry-more", tab.index() as u64))
+                        .ghost()
+                        .small()
+                        .label(tr(keys::Q_OPS_RETRY))
+                        .accessibility_label(tr(keys::Q_OPS_RETRY_LOADING_SHARED_MEDIA))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.load_more_shared_media_ui(tab, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The next page of the open list tab, once it is scrolled near its end

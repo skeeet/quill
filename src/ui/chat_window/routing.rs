@@ -117,23 +117,28 @@ impl ChatOpen {
     }
 }
 
+/// A chat open can land immediately, go to the main window on its next
+/// update, or fail before reaching the requested window.
+pub(in crate::ui) enum ChatOpenRoute {
+    InPlace(Box<ChatOpen>),
+    Landed,
+    Queued,
+    Dropped,
+}
+
 impl QuillApp {
-    /// Send `open` to the window that shows its chat. `Some` gives the
-    /// request back when it is for the window in place to open: the main
-    /// window, for a chat with no window of its own. `None` when another
-    /// window took it over, or the window in place already shows the chat
-    /// and landed on what the request asks for.
+    /// Route the request to the window that shows its chat.
     pub(in crate::ui) fn route_chat_open(
         &mut self,
         open: ChatOpen,
         cx: &mut Context<Self>,
-    ) -> Option<ChatOpen> {
+    ) -> ChatOpenRoute {
         let chat_id = open.chat_id;
         let here = self.windows.scope;
         if here == Some(chat_id) {
             // The window shows it already.
             self.land_chat_open(open, cx);
-            return None;
+            return ChatOpenRoute::Landed;
         }
         if !open.thread_switch && self.routed_to_chat_window(chat_id, cx) {
             let landed = self.in_window_scope(Some(chat_id), cx, |app, cx| {
@@ -142,15 +147,16 @@ impl QuillApp {
             if landed.is_none() {
                 // The window lost its view: what the open carried is gone.
                 self.note_open_dropped(cx);
+                return ChatOpenRoute::Dropped;
             }
-            return None;
+            return ChatOpenRoute::Landed;
         }
         if here.is_none() {
-            return Some(open);
+            return ChatOpenRoute::InPlace(Box::new(open));
         }
         let Some(main) = self.main_window.handle else {
             self.note_open_dropped(cx);
-            return None;
+            return ChatOpenRoute::Dropped;
         };
         let owner = cx.entity();
         let screen = self.screen_epoch();
@@ -173,7 +179,7 @@ impl QuillApp {
                 });
             }
         });
-        None
+        ChatOpenRoute::Queued
     }
 
     /// An open that carried something (messages to forward, files, text)

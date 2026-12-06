@@ -8,7 +8,6 @@ use super::{
     shell_layout,
 };
 use crate::ui::app::{PaneMode, QuillApp};
-use crate::ui::navigation::SidebarResize;
 use crate::ui::panel_reveal::PanelSet;
 use gpui_kit::component::button::*;
 use gpui_kit::component::*;
@@ -27,7 +26,7 @@ impl QuillApp {
     fn placed_shell(&self) -> (ShellInput, ShellLayout) {
         let input = self.shell_input();
         let layout = shell_layout(input);
-        if layout.list.is_none() && self.search_is_open() {
+        if self.search_replaces_workspace(&layout) {
             // Search occupies the list without clearing the conversation,
             // topic, or inspector it temporarily covers.
             let input = ShellInput {
@@ -40,6 +39,19 @@ impl QuillApp {
         } else {
             (input, layout)
         }
+    }
+
+    fn search_replaces_workspace(&self, layout: &ShellLayout) -> bool {
+        self.search_is_open() && layout.list.is_none()
+    }
+
+    /// Global Search either replaces a full-width conversation or opens over
+    /// it when the list column is hidden. Consult the layout before Search
+    /// temporarily replaces the workspace.
+    pub(in crate::ui) fn global_search_over_workspace(&self) -> bool {
+        let layout = shell_layout(self.shell_input());
+        self.search_replaces_workspace(&layout)
+            || (self.search_is_open() && layout.list_column_hidden())
     }
 
     /// Left and right space outside the conversation pane this frame. The
@@ -108,7 +120,7 @@ impl QuillApp {
     }
 
     /// The panels open in the side column, from state.
-    fn open_panels(&self) -> PanelSet {
+    pub(super) fn open_panels(&self) -> PanelSet {
         PanelSet {
             info: self
                 .info_panel_open()
@@ -137,7 +149,9 @@ impl QuillApp {
     /// the chat's place, it has nowhere to slide.
     fn settle_panels(&mut self, layout: &ShellLayout, cx: &mut Context<Self>) {
         let now = self.frame.panels.now();
-        let slides = layout.panels != PanelPane::Fill
+        // A floating overlay takes input as soon as it opens, so show its
+        // controls immediately. The docked panels keep their existing slide.
+        let slides = matches!(layout.panels, PanelPane::Column(_))
             && self.frame.panels.may_slide()
             && super::sidebar_view::animate();
         self.frame.panels.settle(self.open_panels(), slides, now);
@@ -165,6 +179,14 @@ impl QuillApp {
         self.settle_sidebar(&layout, window, cx);
         self.settle_panels(&layout, cx);
         let (input, layout) = self.placed_shell();
+        if self
+            .frame
+            .sidebar_resize
+            .is_some_and(|origin| !origin.matches(&layout, input.rail))
+        {
+            self.frame.sidebar_resize = None;
+        }
+        self.settle_panel_overlay_focus(&layout, window, cx);
         self.seed_history_width(chat_pane_width(input, &layout));
         let open = self.session().and_then(|s| s.open_chat_id());
         let list = layout.list.and_then(|list| {
@@ -217,11 +239,16 @@ impl QuillApp {
                 Some(self.sliding_panels(row, width, layout.panel_column()))
             }
             PanelPane::Fill => Some(row.flex_1().min_w_0().into_any_element()),
-            PanelPane::Over(width) => Some(self.panel_over(row, width, gutter, cx)),
+            PanelPane::Over(width) => self.panel_overlay(row, width, gutter, cx),
         };
         let forum = match layout.forum {
             ForumPane::Hidden => None,
             pane => Some(self.forum_column_view(open, pane, cx)),
+        };
+        let overlays = if self.panel_overlay_in_front() {
+            [peek, panels]
+        } else {
+            [panels, peek]
         };
         div()
             .id("quill-shell")
@@ -234,14 +261,11 @@ impl QuillApp {
                 this.sidebar_pointer_moved_away(cx);
             }))
             // The chat list follows its resize edge while dragged.
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<SidebarResize>, window, cx| {
-                    let left = event.bounds.origin.x;
-                    this.set_sidebar_width(
-                        event.event.position.x - left - px(this.folder_rail_width()),
-                        window,
-                        cx,
-                    );
+            .on_drag_move(cx.listener(Self::drag_sidebar_resize))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| {
+                    this.frame.sidebar_resize = None;
                 }),
             )
             .when_some(list, |this, (_, column)| {
@@ -253,8 +277,7 @@ impl QuillApp {
             .when(layout.chat, |this| {
                 this.child(self.chat_switch_slot(window, cx))
             })
-            .children(panels)
-            .children(peek)
+            .children(overlays.into_iter().flatten())
             .children(self.forward_drag_banner(&layout, cx))
             .into_any_element()
     }
@@ -282,33 +305,6 @@ impl QuillApp {
                 cx.theme(),
                 self.card_glass(cx).as_ref(),
             ))
-    }
-
-    /// A panel with no room beside a full conversation column: a card
-    /// over the chat's right part, sliding in from the window's edge.
-    fn panel_over(&self, row: Stateful<Div>, width: f32, gutter: f32, cx: &App) -> AnyElement {
-        let chrome = self.chrome();
-        let shown = self.frame.panels.shown(self.frame.panels.now());
-        let leaving = self
-            .frame
-            .panels
-            .leaving(self.open_panels(), self.frame.panels.now());
-        div()
-            .id("side-panels-over")
-            .debug_selector(|| "side-panels-over".into())
-            .absolute()
-            .top(px(gutter))
-            .bottom(px(gutter))
-            .right(px(gutter - (1. - shown) * (width + gutter)))
-            .w(px(width))
-            .child(crate::ui::chrome::frames::card(
-                row.size_full(),
-                &chrome,
-                cx.theme(),
-                self.card_glass(cx).as_ref(),
-            ))
-            .when(!leaving, |this| this.occlude())
-            .into_any_element()
     }
 
     /// The side column while it slides: `visible` of its width, the panels

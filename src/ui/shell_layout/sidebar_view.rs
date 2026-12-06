@@ -112,13 +112,20 @@ impl QuillApp {
     /// A closing drawer returns focus to Chats. A hidden dock returns it to the conversation.
     fn release_sidebar_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search_ui.input.read(cx).focus_handle(cx);
-        if self.focus_sidebar.contains_focused(window, cx) || search.is_focused(window) {
+        if self.focus_sidebar.contains_focused(window, cx)
+            || self.frame.sidebar_drawer_focus.contains_focused(window, cx)
+            || search.is_focused(window)
+        {
             let layout = self.shell_layout();
-            if layout.drawer() && self.sidebar_hideable(&layout) && self.open_chat_id().is_some() {
+            if !layout.chat || self.open_chat_id().is_none() {
+                return;
+            }
+            if layout.drawer() && self.sidebar_hideable(&layout) {
                 window.focus(&self.frame.sidebar_trigger, cx);
+            } else if self.composer_available(self.pane_mode()) {
+                self.focus_opened_chat(window, cx);
             } else {
-                self.composer
-                    .update(cx, |input, cx| input.focus(window, cx));
+                window.focus(&self.message_ui.history_focus, cx);
             }
         }
     }
@@ -140,13 +147,22 @@ impl QuillApp {
     pub(super) fn settle_sidebar(
         &mut self,
         layout: &ShellLayout,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let now = self.frame.sidebar.now();
         // Out of the drawer band a held drawer is gone at once.
         if !layout.drawer() {
+            if self.frame.sidebar.pointer() == Peek::Held
+                && (layout.list.is_none() || layout.list_column_hidden())
+            {
+                self.release_sidebar_focus(window, cx);
+            }
             self.frame.sidebar.leave_drawer_band(now);
+        } else if self.frame.sidebar.pointer() == Peek::Off && !self.search_is_open() {
+            // A resize from the docked list can hide the whole focused
+            // subtree. Its new disclosure is the way back in.
+            self.release_sidebar_focus(window, cx);
         }
         if self.sidebar_hideable(layout) {
             let held = self.sidebar_peek_held(window, cx);
@@ -185,8 +201,19 @@ impl QuillApp {
         });
     }
 
+    /// An expanded sidebar can receive navigation focus after Search,
+    /// including a held drawer and a drawer serving as the only view.
+    pub(in crate::ui) fn sidebar_navigation_visible(&self) -> bool {
+        let layout = self.shell_layout();
+        layout.list.is_some()
+            && (layout.one_column
+                || (!layout.list_column_hidden() && !self.frame.sidebar.hidden())
+                || self.frame.sidebar.pointer() == Peek::Held
+                || (layout.drawer() && self.open_chat_id().is_none()))
+    }
+
     pub(in crate::ui) fn global_search_fallback_visible(&self) -> bool {
-        if self.search_is_open() {
+        if self.settings.open() || self.search_is_open() {
             return false;
         }
         let layout = self.shell_layout();
@@ -304,28 +331,30 @@ impl QuillApp {
         }
         if pointer == Peek::Held {
             // A click on the chat beside the held drawer closes it.
-            return Some(
-                DismissLayer::new(
-                    "sidebar-drawer-layer",
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        if this.search_is_open() {
-                            this.close_search_ui(window, cx);
-                        } else {
-                            this.close_sidebar_drawer(window, cx);
-                        }
-                    }),
-                )
-                // Floating's drawer dims the chat behind it as it slides
-                // in, so its edge never cuts through the bubbles and pills.
-                .layer(
-                    |layer| match crate::ui::chrome::frames::drawer_scrim(&chrome, shown) {
-                        Some(scrim) => layer.bg(scrim),
-                        None => layer,
-                    },
-                )
-                .content(surface)
-                .into_any_element(),
-            );
+            let layer = DismissLayer::new(
+                "sidebar-drawer-layer",
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.search_is_open() {
+                        this.close_search_ui(window, cx);
+                    } else {
+                        this.close_sidebar_drawer(window, cx);
+                    }
+                }),
+            )
+            // Floating's drawer dims the chat behind it as it slides
+            // in, so its edge never cuts through the bubbles and pills.
+            .layer(
+                |layer| match crate::ui::chrome::frames::drawer_scrim(&chrome, shown) {
+                    Some(scrim) => layer.bg(scrim),
+                    None => layer,
+                },
+            )
+            .content(surface);
+            return Some(if layout.drawer() {
+                layer.focus_trap("sidebar-drawer-focus", &self.frame.sidebar_drawer_focus)
+            } else {
+                layer.into_any_element()
+            });
         }
         // The whole column's width takes the pointer from the first frame,
         // so a quick move into it does not count as leaving.
@@ -346,23 +375,24 @@ impl QuillApp {
         )
     }
 
-    /// The drawer's close button fits alongside the chat list's other controls.
-    pub(in crate::ui) fn sidebar_drawer_close_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<Button> {
+    /// Keep the medium icon button's space in the held drawer while Search
+    /// supplies its own Close, so the header above the search field stays put.
+    pub(in crate::ui) fn sidebar_drawer_close_slot(&self, cx: &mut Context<Self>) -> Option<Div> {
         let layout = self.shell_layout();
         (layout.drawer()
             && self.frame.sidebar.pointer() == Peek::Held
-            && self.open_chat_id().is_some()
-            && !self.search_is_open())
+            && self.open_chat_id().is_some())
         .then(|| {
-            Button::new("sidebar-drawer-close")
-                .icon(IconName::X)
-                .ghost()
-                .tooltip(tr(keys::CLOSE))
-                .accessibility_label(tr(keys::CLOSE))
-                .on_click(cx.listener(|this, _, window, cx| this.close_sidebar_drawer(window, cx)))
+            div().size_8().children((!self.search_is_open()).then(|| {
+                Button::new("sidebar-drawer-close")
+                    .icon(IconName::X)
+                    .ghost()
+                    .tooltip(tr(keys::CLOSE))
+                    .accessibility_label(tr(keys::CLOSE))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_sidebar_drawer(window, cx);
+                    }))
+            }))
         })
     }
 

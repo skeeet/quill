@@ -69,6 +69,25 @@ impl QuillApp {
             return false;
         };
         let modifiers = &keystroke.modifiers;
+        if keystroke.key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform) {
+            if let Some(focus) = self.viewer.controls.focus.as_ref() {
+                if focus.canvas.is_focused(window) && self.viewer.visibility.is_hidden() {
+                    let canvas = focus.canvas.clone();
+                    let key = keystroke.clone();
+                    self.viewer_note_activity(cx);
+                    window.on_next_frame(move |window, cx| {
+                        if canvas.is_focused(window) {
+                            window.dispatch_keystroke(key, cx);
+                        }
+                    });
+                    return true;
+                }
+                if focus.controls_focused(window, cx) {
+                    self.hold_viewer_toolbar(cx);
+                }
+            }
+            return false;
+        }
         let mods = ViewerKeyMods {
             primary: if cfg!(target_os = "macos") {
                 modifiers.platform
@@ -90,6 +109,21 @@ impl QuillApp {
         ) else {
             return false;
         };
+        // A focused button, slider, or action above the viewer owns its
+        // keys. Modified window and zoom shortcuts still work throughout
+        // the viewer.
+        if !matches!(
+            action,
+            ViewerKeyAction::ToggleFullscreen | ViewerKeyAction::ResetZoom
+        ) && window.focused(cx).is_some_and(|focused| {
+            self.viewer
+                .controls
+                .focus
+                .as_ref()
+                .is_none_or(|focus| focus.canvas != focused)
+        }) {
+            return false;
+        }
         self.viewer_note_activity(cx);
         match action {
             ViewerKeyAction::TogglePlayback => self.toggle_viewer_video(cx),

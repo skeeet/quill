@@ -29,7 +29,6 @@ pub(in crate::ui) use arrival::Arrival;
 pub(in crate::ui) use nav::SettingsNav;
 pub(in crate::ui) use search::SettingsSearch;
 
-use super::actions::{CancelSearch, OpenChatSearch, OpenSearch};
 use super::app::QuillApp;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::*;
@@ -198,14 +197,18 @@ impl QuillApp {
         cx.notify();
     }
 
-    /// One step back: a subpage to its page, a page to the list on a narrow
-    /// window, else out of Settings.
     /// Escape with nothing open over Settings, wherever the focus is.
-    pub(in crate::ui) fn settings_escape(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let narrow = f32::from(window.viewport_size().width) < NARROW;
-        self.settings_back(narrow, cx);
+    pub(in crate::ui) fn settings_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_searching(window, cx) {
+            self.clear_settings_search(window, cx);
+        } else {
+            let narrow = f32::from(window.viewport_size().width) < NARROW;
+            self.settings_back(narrow, cx);
+        }
     }
 
+    /// One step back: a subpage to its page, a page to the list on a narrow
+    /// window, else out of Settings.
     fn settings_back(&mut self, narrow: bool, cx: &mut Context<Self>) {
         if self.settings.sub().is_some() {
             self.settings.nav = self.settings.nav.without_sub();
@@ -267,24 +270,6 @@ impl QuillApp {
                     cx.stop_propagation();
                 }
             }))
-            // Escape and Find are app-wide bindings: answered here first,
-            // so they act on Settings rather than on the chats behind it.
-            .on_action(cx.listener(|this, _: &CancelSearch, window, cx| {
-                if this.preferences.keybinding.waiting().is_some() {
-                    return;
-                }
-                if this.search_field_focused(window, cx) {
-                    this.clear_settings_search(window, cx);
-                } else if !this.dismiss_topmost_layer(window, cx) {
-                    this.settings_escape(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &OpenChatSearch, window, cx| {
-                this.focus_settings_search(None, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| {
-                this.focus_settings_search(None, window, cx);
-            }))
             .when(list, |this| {
                 this.child(
                     div()
@@ -311,7 +296,29 @@ impl QuillApp {
                         .min_w_0()
                         .h_full()
                         .when(narrow, |this| {
-                            this.child(div().px_4().pt_4().children(self.settings_search_field(cx)))
+                            this.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_4()
+                                    .pt_4()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .children(self.settings_search_field(cx)),
+                                    )
+                                    .child(
+                                        Button::new("settings-search-cancel")
+                                            .label(quill::lang::tr(quill::lang::keys::CANCEL))
+                                            .small()
+                                            .ghost()
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.clear_settings_search(window, cx);
+                                            })),
+                                    ),
+                            )
                         })
                         .child(self.settings_search_view(cx)),
                 )
@@ -382,6 +389,21 @@ impl QuillApp {
     }
 }
 
+#[cfg(feature = "demo-capture")]
+crate::ui::screenshot_demo::register_demos![
+    // App icon with a custom picture chosen, landed on its row.
+    crate::ui::screenshot_demo::DemoSpec::chat_list("ready-settings-app-icon-custom").setup(
+        |app, _, cx| {
+            crate::ui::appearance::demo_custom_icon(app, cx);
+            app.demo_settings(Page::Appearance, cx);
+            app.settings.arrival = Some(Arrival::new(
+                "appearance.app_icon",
+                cx.background_executor().now(),
+            ));
+        }
+    ),
+];
+
 crate::ui::screenshot_demo::register_demos![
     crate::ui::screenshot_demo::DemoSpec::chat_list("ready-settings")
         .setup(|app, _, cx| app.demo_settings(Page::Account, cx)),
@@ -424,6 +446,17 @@ crate::ui::screenshot_demo::register_demos![
     ),
     crate::ui::screenshot_demo::DemoSpec::chat_list("ready-settings-appearance")
         .setup(|app, _, cx| app.demo_settings(Page::Appearance, cx)),
+    // App icon with Sunset chosen, landed on its row.
+    crate::ui::screenshot_demo::DemoSpec::chat_list("ready-settings-app-icon").setup(
+        |app, _, cx| {
+            app.set_appearance(cx, |a| a.app_icon = quill::app_icon::AppIcon::Sunset);
+            app.demo_settings(Page::Appearance, cx);
+            app.settings.arrival = Some(Arrival::new(
+                "appearance.app_icon",
+                cx.background_executor().now(),
+            ));
+        }
+    ),
     // Glass effects on, landed on its tuning panel. QUILL_DEMO_GLASS_DIALS
     // ("bend=120,frost=20", stored steps) moves dials off the shipped look.
     crate::ui::screenshot_demo::DemoSpec::chat_list("ready-settings-glass-tuning").setup(

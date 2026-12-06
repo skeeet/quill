@@ -189,7 +189,7 @@ fn selection_cancel_button(rounded: ButtonRounded, cx: &mut Context<QuillApp>) -
         .label(tr(keys::CANCEL))
         .ghost()
         .on_click(cx.listener(|this, _, window, cx| {
-            this.end_selection(window, cx);
+            this.cancel_selection(window, cx);
         }))
         .into_any_element()
 }

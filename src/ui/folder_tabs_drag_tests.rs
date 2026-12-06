@@ -274,3 +274,115 @@ fn unread_filter_and_named_folder_remain_distinct(cx: &mut TestAppContext) {
         labels_and_selection(&mut vcx, "Unread in Unread", 1);
     }
 }
+
+#[gpui_kit::test]
+fn rail_folder_click_leaves_search_and_keeps_the_open_draft(cx: &mut TestAppContext) {
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-folder-search-pick");
+    let (app, mut vcx) = open(cx, true, FolderTabsView::Left);
+    let draft = "Draft stays in this chat";
+    vcx.simulate_resize(size(px(1200.), px(800.)));
+    app.update_in(&mut vcx, |app, window, cx| {
+        app.focus_opened_chat(window, cx)
+    });
+    frames(&mut vcx);
+    let open = app.read_with(&vcx, |app, _| app.open_chat_id());
+    assert!(open.is_some());
+    vcx.simulate_input(draft);
+    vcx.update(|window, cx| window.click("sidebar-search-field", cx));
+    frames(&mut vcx);
+    vcx.simulate_input("Work");
+    frames(&mut vcx);
+    assert!(app.read_with(&vcx, |app, cx| {
+        app.search_is_open() && app.search_ui.input.read(cx).value().as_ref() == "Work"
+    }));
+    vcx.update(|window, cx| {
+        assert_eq!(window.find(rail_item(1)).label(), Some("Folder: Work"));
+        window.click(rail_item(1), cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, cx| {
+        assert!(!app.search_is_open());
+        assert_eq!(app.chat_list.view.folder(), Some(7));
+        assert_eq!(app.open_chat_id(), open);
+        assert_eq!(app.composer.read(cx).value().as_ref(), draft);
+    });
+    assert!(vcx.update(|window, _| window.find(rail_item(1)).selected() == Some(true)));
+}
+
+#[gpui_kit::test]
+fn docked_resize_preserves_pointer_offset_and_cancels_on_layout_change(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point};
+    use quill::layout_style::LayoutStyle;
+    use quill::settings::{DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH};
+
+    let _prefs = crate::ui::appearance::own_appearance_prefs("quill-divider-offset");
+    let (app, mut vcx) = open(cx, true, FolderTabsView::Left);
+    vcx.simulate_resize(size(px(1250.), px(850.)));
+    let modifiers = Modifiers::none();
+    let button = MouseButton::Left;
+    let width = |vcx: &mut VisualTestContext| app.read_with(vcx, |app, _| app.frame.sidebar_width);
+    let grab = |vcx: &mut VisualTestContext| {
+        let rect = vcx
+            .debug_bounds("sidebar-resize-hit")
+            .expect("docked handle");
+        point(rect.left() + px(1.), rect.center().y)
+    };
+
+    for style in [LayoutStyle::Classic, LayoutStyle::Floating] {
+        app.update(&mut vcx, |app, cx| {
+            app.frame.sidebar.pin();
+            app.frame.sidebar_width = px(300.);
+            app.set_appearance(cx, |appearance| appearance.layout = style);
+            cx.notify();
+        });
+        frames(&mut vcx);
+        let start = grab(&mut vcx);
+        vcx.simulate_mouse_move(start, None, modifiers);
+        vcx.simulate_mouse_down(start, button, modifiers);
+        for dx in [12., 30.] {
+            vcx.simulate_mouse_move(point(start.x + px(dx), start.y), Some(button), modifiers);
+            frames(&mut vcx);
+        }
+        assert_eq!(width(&mut vcx), px(330.), "{style:?}");
+        let left = point(px(5.), start.y);
+        vcx.simulate_mouse_move(left, Some(button), modifiers);
+        frames(&mut vcx);
+        assert_eq!(width(&mut vcx), px(MIN_SIDEBAR_WIDTH));
+        vcx.simulate_mouse_up(left, button, modifiers);
+        frames(&mut vcx);
+
+        let position = grab(&mut vcx);
+        vcx.simulate_mouse_move(position, None, modifiers);
+        vcx.simulate_event(MouseDownEvent {
+            position,
+            button,
+            modifiers,
+            click_count: 2,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position,
+            button,
+            modifiers,
+            click_count: 2,
+        });
+        frames(&mut vcx);
+        assert_eq!(width(&mut vcx), px(DEFAULT_SIDEBAR_WIDTH));
+    }
+
+    let start = grab(&mut vcx);
+    vcx.simulate_mouse_move(start, None, modifiers);
+    vcx.simulate_mouse_down(start, button, modifiers);
+    vcx.simulate_mouse_move(point(start.x + px(12.), start.y), Some(button), modifiers);
+    frames(&mut vcx);
+    let before = width(&mut vcx);
+    app.update(&mut vcx, |app, cx| {
+        app.set_appearance(cx, |appearance| appearance.layout = LayoutStyle::Classic);
+    });
+    frames(&mut vcx);
+    let end = point(start.x + px(90.), start.y);
+    vcx.simulate_mouse_move(end, Some(button), modifiers);
+    frames(&mut vcx);
+    assert_eq!(width(&mut vcx), before);
+    vcx.simulate_mouse_up(end, button, modifiers);
+}

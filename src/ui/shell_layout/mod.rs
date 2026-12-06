@@ -16,8 +16,11 @@
 //! derives from it.
 #![deny(clippy::indexing_slicing)]
 
+mod panel_overlay;
 mod sidebar_view;
 mod view;
+
+pub(super) use panel_overlay::PanelOverlay;
 
 #[cfg(test)]
 mod tests;
@@ -144,9 +147,8 @@ pub(crate) enum PanelPane {
     Column(f32),
     /// In the conversation's place (not enough room beside it).
     Fill,
-    /// A card over the conversation's right part, this wide: there is no
-    /// room for it beside a full conversation column. Only with a
-    /// `chat_column`; the conversation keeps its whole pane.
+    /// A card over the conversation's right part when the minimum reading
+    /// width cannot fit beside it. Only in Floating.
     Over(f32),
 }
 
@@ -338,15 +340,7 @@ pub(crate) fn shell_layout(input: ShellInput) -> ShellLayout {
     let chat_area = input.width - list_column - forum_width;
     let panels = match (input.panels, input.columns.chat_column()) {
         (None, _) => PanelPane::Hidden,
-        // The panel docks only when a full conversation column still fits
-        // beside it; otherwise it is a card over the chat.
-        (Some(preferred), Some(column)) => {
-            if chat_area - (preferred + gutter) >= column + 2. * gutter {
-                PanelPane::Column(preferred)
-            } else {
-                PanelPane::Over(preferred)
-            }
-        }
+        (Some(preferred), Some(_)) => floating_panel(preferred, chat_area, gutter),
         (Some(_), None) if chat_area < CHAT_MIN_WIDTH + PANEL_MIN_WIDTH => PanelPane::Fill,
         (Some(preferred), None) => PanelPane::Column(preferred.min(chat_area - CHAT_MIN_WIDTH)),
     };
@@ -366,22 +360,39 @@ pub(crate) fn shell_layout(input: ShellInput) -> ShellLayout {
     }
 }
 
-/// The drawer band (Web K's 601 to 925): the chat has the whole width, the
-/// list is a drawer over it that keeps the width it was dragged to (less
-/// room for a strip of chat beside it), the folder rail and the topic
-/// column are not drawn, and a panel is a card over the chat.
+/// The drawer band (Web K's 601 to 925): the list is a drawer that keeps
+/// the width it was dragged to (leaving a strip of the workspace beside
+/// it). The folder rail and topic column are absent. An inspector can
+/// still dock next to the conversation when there is room.
 fn drawer(input: ShellInput) -> ShellLayout {
-    let room = input.width - 2. * input.columns.gutter() - DRAWER_CHAT_PEEK;
+    let gutter = input.columns.gutter();
+    let room = input.width - 2. * gutter - DRAWER_CHAT_PEEK;
+    let panels = input.panels.map_or(PanelPane::Hidden, |preferred| {
+        floating_panel(preferred, input.width, gutter)
+    });
     ShellLayout {
         one_column: false,
         list: Some(input.list_width.min(room).max(0.)),
         docked: 0.,
         forum: ForumPane::Hidden,
         chat: true,
-        panels: input.panels.map_or(PanelPane::Hidden, PanelPane::Over),
-        panels_shown: 1.,
+        panels,
+        panels_shown: match panels {
+            PanelPane::Column(_) => input.panels_shown.clamp(0., 1.),
+            _ => 1.,
+        },
         list_dock: ListDock::Drawer,
         columns: input.columns,
+    }
+}
+
+fn floating_panel(preferred: f32, room: f32, gutter: f32) -> PanelPane {
+    // The panel needs its trailing gutter. The message column needs a gutter
+    // on both sides of its minimum reading width.
+    if room >= preferred + 3. * gutter + CHAT_MIN_WIDTH {
+        PanelPane::Column(preferred)
+    } else {
+        PanelPane::Over(preferred.min((room - 2. * gutter).max(0.)))
     }
 }
 

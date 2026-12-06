@@ -216,6 +216,12 @@ impl QuillApp {
         cx.notify();
     }
 
+    /// Return from the contextual toolbar to the conversation's keyboard route.
+    pub(super) fn cancel_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_selection(window, cx);
+        window.focus(&self.message_ui.history_focus, cx);
+    }
+
     /// A forward that was waiting for a chat is cancelled: said so.
     pub(super) fn clear_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_selection(window, cx);

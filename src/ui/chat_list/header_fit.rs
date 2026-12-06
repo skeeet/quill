@@ -46,7 +46,7 @@ impl QuillApp {
         let ready = mode == PaneMode::Ready;
         let lock = ready && self.account.passcode.enabled;
         let proxy = self.proxy_shield_button(cx);
-        let close = self.sidebar_drawer_close_button(cx);
+        let close = self.sidebar_drawer_close_slot(cx);
         let side_buttons = usize::from(ready)
             + usize::from(lock)
             + usize::from(proxy.is_some())
@@ -87,7 +87,7 @@ impl QuillApp {
                     .child(self.list_tabs(icon_only, cx)),
             )
             .children(proxy.map(|button| div().flex_none().child(button)))
-            .children(close.map(|button| div().flex_none().child(button)))
+            .children(close.map(|slot| slot.flex_none()))
             .into_any_element()
     }
 
