@@ -239,6 +239,7 @@ pub(crate) struct PreferencesUi {
     /// Translation prefs (`translate_prefs.json`); the dialog and the
     /// bar's toast are the screen's (`OnScreen::translate`).
     pub(super) translate: super::translate_ui::TranslateUi,
+    pub(super) automatic_updates: bool,
     pub(super) update_state: quill::updater::UpdateState,
     /// The timer of the next release recheck (`updates.rs`).
     pub(super) update_recheck: Option<Task<()>>,
@@ -275,6 +276,7 @@ impl PreferencesUi {
             font_picker,
             accent_picker,
             translate: super::translate_ui::TranslateUi::load(),
+            automatic_updates: demo.is_none() && quill::settings::automatic_updates(),
             update_state: if demo.is_none() {
                 quill::update_install::startup_state()
             } else {

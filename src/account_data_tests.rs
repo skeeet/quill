@@ -380,6 +380,7 @@ const KEPT: &[(&str, &str)] = &[
     ("proxy_prefs.json", "app-wide proxy settings"),
     ("ton_wallet_prefs.json", "display currency only"),
     ("appearance_prefs.json", "app-wide"),
+    ("automatic_updates.json", "app-wide updater opt-in"),
     ("chat_prefs.json", "app-wide"),
     ("spellcheck_languages.json", "app-wide"),
     ("spellcheck_words.json", "app-wide dictionary"),

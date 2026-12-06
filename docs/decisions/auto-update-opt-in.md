@@ -2,6 +2,19 @@
 
 Idan asked for this in the project thread on 2026-10-17: "build the opt in auto update toggle". He had chosen "Opt-in toggle" for "Should Quill install updates silently in the background, like Telegram Desktop?": "Adds the setting, off by default. Updates install on the next restart only once you turn it on."
 
+## Current behavior
+
+Settings → System → Quill updates has an Automatic updates switch. It is
+off unless explicitly enabled. While off, launch and the periodic timer do
+not check for updates, an explicit check does not start a download, and a
+staged update is never applied at launch. Check for updates and Restart to
+update remain available as explicit actions. Turning the switch off stops
+the timer and holds a running download. The preference is app-wide and
+saved before the UI changes so the next launch sees it.
+
+The switch uses the official Quill GitHub releases. The following sections
+record the original implementation and its design decisions.
+
 ## What tdesktop does
 
 - `settings/sections/settings_advanced.cpp:1051,1176-1190`: the "Update automatically" switch (`lng_settings_update_automatically`) writes `cAutoUpdate` and starts or stops `Core::UpdateChecker`. Turning it off stops the checker and cancels a running download.

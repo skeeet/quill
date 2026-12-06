@@ -515,3 +515,52 @@ fn a_session_box_whose_session_left_the_list_is_not_a_layer(cx: &mut TestAppCont
         "Esc is not spent on an invisible layer"
     );
 }
+
+#[gpui_kit::test]
+fn automatic_updates_are_off_until_enabled_in_system_settings(cx: &mut TestAppContext) {
+    let _forced = quill::update_install::force_answers();
+    quill::updater::force_check_failure(Some("automatic check fixture"));
+    let (app, _, mut vcx) = new_app_sized(cx, 1100., 1050.);
+    app.update(&mut vcx, |app, cx| {
+        app.start_update_checks(cx);
+        assert!(!app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_none());
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Idle
+        );
+        app.open_settings(Some(Page::System), cx);
+    });
+    frames(&mut vcx);
+    vcx.update(|window, cx| {
+        window.click("quill-automatic-updates", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert!(app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_some());
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Failed("automatic check fixture")
+        );
+    });
+    vcx.update(|window, cx| {
+        window.click("quill-automatic-updates", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert!(!app.preferences.automatic_updates);
+        assert!(app.preferences.update_recheck.is_none());
+    });
+    quill::updater::force_check_failure(Some("offline fixture"));
+    vcx.update(|window, cx| {
+        window.click("quill-update-button", cx);
+    });
+    frames(&mut vcx);
+    app.read_with(&vcx, |app, _| {
+        assert_eq!(
+            app.preferences.update_state,
+            quill::updater::UpdateState::Failed("offline fixture")
+        );
+    });
+}

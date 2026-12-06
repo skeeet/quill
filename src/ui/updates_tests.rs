@@ -111,6 +111,7 @@ fn the_timer_finds_a_newer_release_after_a_failed_download(cx: &mut TestAppConte
         quill::update_install::Unavailable::PackageManager,
     )));
     app.update(&mut vcx, |app, cx| {
+        app.preferences.automatic_updates = true;
         app.preferences.update_state = UpdateState::DownloadFailed(release(), "checksum");
         app.start_update_checks(cx);
         assert!(
@@ -143,6 +144,7 @@ fn a_failed_recheck_keeps_the_release_of_a_failed_download(cx: &mut TestAppConte
         quill::update_install::Unavailable::PackageManager,
     )));
     app.update(&mut vcx, |app, cx| {
+        app.preferences.automatic_updates = true;
         app.preferences.update_state = UpdateState::DownloadFailed(release(), "checksum");
         app.start_update_checks(cx);
     });
