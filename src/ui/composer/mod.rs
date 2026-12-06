@@ -43,35 +43,6 @@ pub(super) fn apply_ready_reply(session: &mut Session, sink: &Arc<MemorySink>, s
 }
 
 impl QuillApp {
-    /// Slice parity:platform-offline-errors — use the submitted schedule,
-    /// before the composer resets its one-shot scheduling choice.
-    pub(in crate::ui) fn send_started_note(
-        &self,
-        scheduling: ComposerScheduling,
-        online_note: &str,
-    ) -> StatusNote {
-        let offline = self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.driver.session.is_offline());
-        let note = quill::composer::send_started_note(offline, scheduling, online_note);
-        if offline {
-            StatusNote::info(note)
-        } else {
-            StatusNote::silent(note)
-        }
-    }
-
-    /// A message passed every refusal and is on its way: sending returns
-    /// the reader to the latest messages (the position left behind is not
-    /// where the chat reopens) and its hashtags join the recent ones. A
-    /// send that was refused (slow mode, rights, size, the paid box) did
-    /// neither.
-    fn note_message_leaving(&mut self, text: &str) {
-        self.forget_scroll_on_return_to_latest();
-        self.remember_sent_hashtags(text);
-    }
-
     pub(super) fn submit_composer_agreed(
         &mut self,
         text: String,
@@ -374,11 +345,24 @@ impl QuillApp {
                         &snaps,
                     );
                     origin.split = split;
+                    if let Some(live) = &self.live {
+                        origin.place = live.driver.send_place(chat_id);
+                    }
+                    if let Some(id) = self
+                        .composer_sends
+                        .prep
+                        .failure(&origin.slot)
+                        .map(|failure| failure.id)
+                    {
+                        let _ = self.composer_sends.prep.take_failure(&origin.slot, id);
+                    }
                     self.note_message_leaving(&text_for_memory);
-                    if snaps.iter().any(ComposerSnapshot::needs_media_prep) {
-                        self.begin_media_prep(origin, snaps, window, cx);
+                    let prepare = snaps.iter().any(ComposerSnapshot::needs_media_prep);
+                    let batch = super::send_recovery::SendBatch::new(origin, snaps);
+                    if prepare {
+                        self.begin_media_prep(batch, window, cx);
                     } else {
-                        self.deliver_live_send(origin, snaps, Some(window), cx);
+                        self.deliver_live_send(batch, Some(window), cx);
                     }
                     return;
                 }

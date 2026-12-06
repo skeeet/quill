@@ -646,6 +646,7 @@
 "qll_chat_your_account_is_frozen_and" = "Your account is frozen and can't send messages.";
 "qll_chat_your_account_is_frozen_and_2" = "Your account is frozen and read-only. Open the banner at the top for details.";
 "qll_chat_your_number" = "your number";
+"qll_chat_send_partial_recovery" = "Queued {sent} of {total}. {remaining} remain.";
 "qll_chat_partly_sent" = "Only {sent} of {total} messages were sent. The rest are still here, so you can send them again.";
 "lng_context_view_profile" = "View profile";
 "lng_proxy_sponsor" = "Proxy sponsor";

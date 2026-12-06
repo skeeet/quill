@@ -93,6 +93,32 @@ pub(super) struct SendOnce {
     pub(super) effect: i64,
 }
 
+/// Settings captured by the send, independent of attachments appended later.
+#[derive(PartialEq, Eq)]
+struct AttachmentSendOptions {
+    self_destruct: Option<SelfDestructSend>,
+    caption_above: bool,
+    hd_photos: bool,
+    group_media: Option<bool>,
+    paid_stars: i64,
+    scheduling: ComposerScheduling,
+    preview: LinkPreviewChoice,
+}
+
+impl From<&PendingSend> for AttachmentSendOptions {
+    fn from(send: &PendingSend) -> Self {
+        Self {
+            self_destruct: send.self_destruct,
+            caption_above: send.caption_above,
+            hd_photos: send.hd_photos,
+            group_media: send.group_media,
+            paid_stars: send.paid_stars,
+            scheduling: send.scheduling,
+            preview: send.preview,
+        }
+    }
+}
+
 impl PendingSend {
     const EMPTY: Self = Self {
         attachments: Vec::new(),
@@ -256,7 +282,7 @@ impl Default for PendingSend {
 static NOTHING_PENDING: PendingSend = PendingSend::EMPTY;
 
 /// One composer's slot: the account, and the chat and topic in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SendSlot {
     pub(super) account: AccountKey,
     pub(super) draft: DraftKey,
@@ -402,9 +428,23 @@ impl ComposerSends {
         slot: &SendSlot,
         f: impl FnOnce(&mut PendingSend) -> R,
     ) -> R {
+        let before = self.prep.has_media_batch(slot).then(|| {
+            let send = self.get(slot);
+            (AttachmentSendOptions::from(send), send.attachments.clone())
+        });
         let account = self.accounts.entry(slot.account.clone()).or_default();
         let send = account.slots.entry(slot.draft).or_default();
         let result = f(send);
+        if before.is_some_and(|(options, attachments)| {
+            options != AttachmentSendOptions::from(&*send)
+                || attachments
+                    .iter()
+                    .ne(send.attachments.iter().filter(|current| {
+                        attachments.iter().any(|previous| previous.id == current.id)
+                    }))
+        }) {
+            self.prep.invalidate_media_batch(slot);
+        }
         if send.is_empty() {
             account.slots.remove(&slot.draft);
         }
@@ -419,15 +459,8 @@ impl ComposerSends {
         item: &TrayItem,
         f: impl FnOnce(&mut ComposerAttachment) -> R,
     ) -> Option<R> {
-        let send = self
-            .accounts
-            .get_mut(&item.slot.account)?
-            .slots
-            .get_mut(&item.slot.draft)?;
-        send.attachments
-            .iter_mut()
-            .find(|attachment| attachment.id == item.id)
-            .map(f)
+        let index = self.tray_index_of(item)?;
+        self.update(&item.slot, |send| send.attachments.get_mut(index).map(f))
     }
 
     /// Whether `item` is still in its tray.

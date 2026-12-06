@@ -79,6 +79,35 @@ pub(in crate::ui) fn request_waits(session: &quill::state::Session, request: Req
 }
 
 impl QuillApp {
+    /// Slice parity:platform-offline-errors — use the submitted schedule,
+    /// before the composer resets its one-shot scheduling choice.
+    pub(in crate::ui) fn send_started_note(
+        &self,
+        scheduling: ComposerScheduling,
+        online_note: &str,
+    ) -> StatusNote {
+        let offline = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.driver.session.is_offline());
+        let note = quill::composer::send_started_note(offline, scheduling, online_note);
+        if offline {
+            StatusNote::info(note)
+        } else {
+            StatusNote::silent(note)
+        }
+    }
+
+    /// A message passed every refusal and is on its way: sending returns
+    /// the reader to the latest messages (the position left behind is not
+    /// where the chat reopens) and its hashtags join the recent ones. A
+    /// send that was refused (slow mode, rights, size, the paid box) did
+    /// neither.
+    pub(super) fn note_message_leaving(&mut self, text: &str) {
+        self.forget_scroll_on_return_to_latest();
+        self.remember_sent_hashtags(text);
+    }
+
     /// The rich send `request` took `markup` out of the field. A newer
     /// send replaces an older one (its answer no longer restores anything).
     pub(super) fn remember_sent_text(&mut self, request: RequestId, markup: String) {

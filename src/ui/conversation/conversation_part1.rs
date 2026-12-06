@@ -386,6 +386,7 @@ impl QuillApp {
             .when(!boxed && self.chat_ui.schedule_popup_shown(), |this| {
                 this.child(self.schedule_popup(cx))
             })
+            .when(!boxed, |this| this.children(self.send_recovery_row(cx)))
             .when_some(self.paid_messages_notice(cx), |this, row| this.child(row))
             .when_some(
                 (!boxed).then(|| self.composer_options_row(cx)).flatten(),

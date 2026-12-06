@@ -164,6 +164,264 @@ fn escape_drops_the_files_and_keeps_the_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cancelling_attachment_preparation_ignores_late_results(cx: &mut TestAppContext) {
+    use crate::ui::send_prep::SendOrigin;
+    use crate::ui::send_recovery::SendBatch;
+    use quill::composer::{ComposerSnapshot, PrepareError};
+
+    let (app, mut vcx) = open_app(cx);
+    let vcx = &mut vcx;
+    type_draft(&app, vcx, "keep the caption");
+
+    for control in [Some("send-box-cancel"), Some("close"), None] {
+        show_tray(&app, vcx, &[PHOTO]);
+        let (slot, other, request, batch) = app.update(vcx, |app, cx| {
+            let session = app.session().expect("a ready session");
+            let chat = session.open_chat_id().expect("an open chat");
+            let attachment = app.pending_attachments().first().cloned();
+            let caption = app.composer_markup(cx);
+            let snapshot = ComposerSnapshot::capture_with_attachment(
+                chat,
+                session.view_generation,
+                &caption,
+                attachment,
+            );
+            let slot = app.send_slot().expect("the open composer slot");
+            let mut other = slot.clone();
+            other.draft = quill::composer::DraftTopic::Chat.key(13);
+            assert_ne!(slot, other);
+            let request = app
+                .composer_sends
+                .prep
+                .begin(slot.clone())
+                .expect("an attachment preparation");
+            app.composer_sends
+                .prep
+                .begin(other.clone())
+                .expect("a different chat's preparation");
+            let origin =
+                SendOrigin::new(slot.clone(), chat, caption, std::slice::from_ref(&snapshot));
+            cx.notify();
+            (slot, other, request, SendBatch::new(origin, vec![snapshot]))
+        });
+        frames(vcx);
+        assert!(boxed(vcx));
+        match control {
+            Some("send-box-cancel") => click(vcx, "send-box-cancel"),
+            Some(close) => {
+                vcx.update(|window, cx| window.click(close, cx));
+                frames(vcx);
+            }
+            None => {
+                vcx.simulate_keystrokes("escape");
+                frames(vcx);
+            }
+        }
+        assert!(!boxed(vcx), "{control:?} closes the send box");
+        assert_eq!(files(&app, vcx), 0);
+        assert_eq!(text(&app, vcx), "keep the caption");
+        assert!(field_focused(&app, vcx));
+
+        app.update_in(vcx, |app, window, cx| {
+            let prepared = batch.remaining.clone();
+            app.finish_media_prep(
+                request,
+                SendBatch::new(batch.origin.clone(), prepared.clone()),
+                Ok(prepared),
+                Some(window),
+                cx,
+            );
+            let prep = &mut app.composer_sends.prep;
+            assert!(
+                prep.failure(&slot).is_none(),
+                "cancelled preparation must never reach submission"
+            );
+            assert!(
+                prep.is_preparing(&other),
+                "another chat's preparation continues"
+            );
+            let next = prep.begin(slot.clone()).expect("another send can start");
+            assert_ne!(next, request);
+
+            app.finish_media_prep(
+                request,
+                batch,
+                Err(PrepareError::Unreadable),
+                Some(window),
+                cx,
+            );
+            let prep = &mut app.composer_sends.prep;
+            assert!(
+                prep.is_preparing(&slot),
+                "the old result leaves the new send alone"
+            );
+            assert!(prep.failure(&slot).is_none());
+            assert_eq!(prep.finish(next), Some(slot));
+            prep.cancel_account(&other.account);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn removing_a_tile_invalidates_the_prepared_batch(cx: &mut TestAppContext) {
+    use crate::ui::send_prep::SendOrigin;
+    use crate::ui::send_recovery::SendBatch;
+    use quill::composer::ComposerSnapshot;
+
+    let (app, mut vcx) = open_app(cx);
+    let vcx = &mut vcx;
+    type_draft(&app, vcx, "keep the caption");
+
+    for attachments in [&[PHOTO][..], &[PHOTO, PHOTO][..]] {
+        show_tray(&app, vcx, attachments);
+        let job = app.update(vcx, |app, cx| {
+            let session = app.session()?;
+            let chat = session.open_chat_id()?;
+            let generation = session.view_generation;
+            let caption = app.composer_markup(cx);
+            let snapshots = app
+                .pending_attachments()
+                .iter()
+                .cloned()
+                .map(|attachment| {
+                    ComposerSnapshot::capture_with_attachment(
+                        chat,
+                        generation,
+                        &caption,
+                        Some(attachment),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let slot = app.send_slot()?;
+            let mut other = slot.clone();
+            other.draft = quill::composer::DraftTopic::Chat.key(13);
+            let request = app.composer_sends.prep.begin(slot.clone())?;
+            app.composer_sends.prep.begin(other.clone())?;
+            let origin = SendOrigin::new(slot.clone(), chat, caption, &snapshots);
+            cx.notify();
+            Some((slot, other, request, SendBatch::new(origin, snapshots)))
+        });
+        assert!(job.is_some(), "both preparations are held");
+        let Some((slot, other, request, batch)) = job else {
+            return;
+        };
+        frames(vcx);
+
+        app.update(vcx, |app, cx| {
+            app.remove_attachment(usize::MAX, cx);
+            assert!(app.composer_sends.prep.is_preparing(&slot));
+        });
+        vcx.update(|window, cx| window.click(("send-card-remove", 0u64), cx));
+        frames(vcx);
+        assert_eq!(files(&app, vcx), attachments.len() - 1);
+        assert_eq!(boxed(vcx), attachments.len() > 1);
+        assert_eq!(text(&app, vcx), "keep the caption");
+
+        app.update_in(vcx, |app, window, cx| {
+            let prepared = batch.remaining.clone();
+            app.finish_media_prep(request, batch, Ok(prepared), Some(window), cx);
+            let prep = &mut app.composer_sends.prep;
+            assert!(
+                prep.failure(&slot).is_none(),
+                "the removed attachment never reaches submission"
+            );
+            assert!(prep.is_preparing(&other));
+            let next = prep.begin(slot.clone());
+            assert!(next.is_some_and(|next| next != request));
+            prep.cancel_account(&other.account);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn changing_a_send_box_option_retires_the_old_batch_and_retry(cx: &mut TestAppContext) {
+    use crate::ui::send_prep::SendOrigin;
+    use crate::ui::send_recovery::SendBatch;
+    use quill::composer::{ComposerSnapshot, PrepareError};
+
+    let (app, mut vcx) = open_app(cx);
+    let vcx = &mut vcx;
+    type_draft(&app, vcx, "caption stays");
+    show_tray(&app, vcx, &[PHOTO]);
+
+    for preparing in [true, false] {
+        let held = app.update_in(vcx, |app, window, cx| {
+            let session = app.session()?;
+            let chat = session.open_chat_id()?;
+            let text = app.composer_markup(cx);
+            let attachment = app.pending_attachments().first()?.clone();
+            let snapshot = ComposerSnapshot::capture_with_attachment(
+                chat,
+                session.view_generation,
+                &text,
+                Some(attachment),
+            );
+            let slot = app.send_slot()?;
+            let request = app.composer_sends.prep.begin(slot.clone())?;
+            let origin = SendOrigin::new(slot.clone(), chat, text, std::slice::from_ref(&snapshot));
+            let batch = SendBatch::new(origin, vec![snapshot]);
+            cx.notify();
+            if preparing {
+                Some((slot, Some((request, batch))))
+            } else {
+                app.finish_media_prep(
+                    request,
+                    batch,
+                    Err(PrepareError::Unreadable),
+                    Some(window),
+                    cx,
+                );
+                Some((slot, None))
+            }
+        });
+        assert!(held.is_some());
+        let Some((slot, late)) = held else {
+            return;
+        };
+        frames(vcx);
+        if !preparing {
+            assert!(vcx.update(|window, _| window.try_find("composer-retry-send").is_some()));
+        }
+
+        app.update(vcx, |app, cx| {
+            let unchanged = app.pending_send().self_destruct;
+            app.set_composer_self_destruct(unchanged, cx);
+            assert_eq!(app.composer_sends.prep.is_preparing(&slot), preparing);
+        });
+        if preparing {
+            click(vcx, "send-card-spoiler-0");
+        } else {
+            vcx.update(|window, cx| window.within("send-card-caption").click(1usize, cx));
+            frames(vcx);
+        }
+
+        app.update_in(vcx, |app, window, cx| {
+            if let Some((request, batch)) = late {
+                let snapshots = batch.remaining.clone();
+                app.finish_media_prep(request, batch, Ok(snapshots), Some(window), cx);
+            }
+            assert!(
+                app.composer_sends.prep.failure(&slot).is_none(),
+                "the stale batch cannot submit or offer Retry"
+            );
+        });
+        assert_eq!(text(&app, vcx), "caption stays");
+        assert_eq!(files(&app, vcx), 1);
+        assert_eq!(
+            app.read_with(vcx, |app, _| app
+                .pending_attachments()
+                .first()
+                .map(|file| file.spoiler)),
+            Some(true)
+        );
+        assert_eq!(
+            app.read_with(vcx, |app, _| app.pending_send().caption_above),
+            !preparing
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn enter_in_the_caption_sends_and_leaves_the_composer_clean(cx: &mut TestAppContext) {
     let (app, mut vcx) = open_app(cx);
     let vcx = &mut vcx;
