@@ -243,10 +243,8 @@ impl QuillApp {
         true
     }
 
-    /// PageUp / PageDown / Home / End. The composer keeps Home / End (they
-    /// never reach this handler: its own binding is deeper) and the page
-    /// keys for a draft of several lines; otherwise the page keys scroll
-    /// the history, as `InputField::_customUpDown` hands them over.
+    /// Give Home and End back to the focused composer before changing
+    /// history. Page keys also go to the composer for a multiline draft.
     pub(super) fn scroll_history_by_key(
         &mut self,
         key: HistoryKey,
@@ -255,6 +253,14 @@ impl QuillApp {
     ) -> bool {
         if self.shortcut_blocked(window, cx)
             || self.session().and_then(|s| s.open_chat_id()).is_none()
+        {
+            return false;
+        }
+        // Window-wide bindings can win a depth tie with the kit's input.
+        // Yield so the dispatcher can try the text action next.
+        if self.composer_has_focus(window, cx)
+            && (matches!(key, HistoryKey::Top | HistoryKey::Bottom)
+                || self.composer.read(cx).value().contains('\n'))
         {
             return false;
         }
@@ -273,12 +279,6 @@ impl QuillApp {
         };
         if let Some(handled) = self.history_a11y_key(a11y_key, false, window, cx) {
             return handled;
-        }
-        if self.composer_has_focus(window, cx)
-            && matches!(key, HistoryKey::PageUp | HistoryKey::PageDown)
-            && self.composer.read(cx).value().contains('\n')
-        {
-            return false;
         }
         match key {
             HistoryKey::Top => {

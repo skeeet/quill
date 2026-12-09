@@ -1349,7 +1349,8 @@ mod tests {
                 "{chord}"
             );
         }
-        // Home and End stay with the text field: no composer twin.
+        // The history action yields Home and End to the focused composer.
+        // They need no composer-scoped history binding.
         assert!(
             composer_scoped_bindings()
                 .iter()

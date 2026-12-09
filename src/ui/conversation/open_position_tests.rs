@@ -578,6 +578,58 @@ fn the_jump_button_goes_to_the_bar_then_the_latest(cx: &mut TestAppContext) {
     assert!(sim.shows_the_end());
 }
 
+#[gpui_kit::test]
+fn home_and_end_follow_composer_or_history_focus(cx: &mut TestAppContext) {
+    let mut sim = Sim::landed(cx);
+    sim.vcx
+        .update(|_, cx| crate::ui::keybindings::bind_keys(cx));
+    sim.app.update_in(&mut sim.vcx, |app, window, cx| {
+        app.composer.update(cx, |input, cx| {
+            input.set_value("draft text", window, cx);
+            input.focus(window, cx);
+        });
+    });
+    sim.frames();
+
+    let before = sim.scroll_top();
+    assert!(before.0 > 0, "history starts away from the top");
+    sim.vcx.simulate_keystrokes("right");
+    assert_eq!(
+        sim.app
+            .read_with(&sim.vcx, |app, cx| app.composer.read(cx).selected_range()),
+        1..1
+    );
+
+    for (key, selection) in [
+        ("home", 0..0),
+        ("end", 10..10),
+        ("shift-home", 0..10),
+        ("home", 0..0),
+        ("shift-end", 0..10),
+    ] {
+        sim.vcx.simulate_keystrokes(key);
+        sim.frames();
+        assert_eq!(sim.scroll_top(), before, "{key} moved the history");
+        assert_eq!(
+            sim.app
+                .read_with(&sim.vcx, |app, cx| app.composer.read(cx).selected_range()),
+            selection,
+            "{key} did not move or select text in the composer"
+        );
+    }
+
+    sim.app.update_in(&mut sim.vcx, |app, window, cx| {
+        window.focus(&app.message_ui.history_focus, cx);
+    });
+    sim.frames();
+    sim.vcx.simulate_keystrokes("home");
+    sim.frames();
+    assert_eq!(sim.scroll_top(), (0, px(0.)), "history Home still scrolls");
+    sim.vcx.simulate_keystrokes("end");
+    sim.frames();
+    assert!(sim.following(), "history End still goes to the latest");
+}
+
 /// A mouse wheel notch glides the history (`gpui::WheelGlider`): each frame
 /// moves the rows on by less than the one before, and they land one notch
 /// away. A jump made mid-glide (the jump-down button) is where the history
